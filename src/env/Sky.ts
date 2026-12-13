@@ -82,13 +82,23 @@ void main() {
   rd.y = max(rd.y, 0.0) + 0.002;
   rd = normalize(rd);
   vec3 c = scatter(rd, uSunDir, uMie) * uSunI;
+  // Horizon haze: single scattering turns the horizon brown; real skies stay
+  // bright and milky there thanks to multiple scattering. Blend towards a
+  // desaturated, slightly lifted sample taken a few degrees up.
+  {
+    vec3 rdH = normalize(vec3(rd.x, 0.075, rd.z));
+    vec3 cH = scatter(rdH, uSunDir, uMie) * uSunI;
+    float lum = dot(cH, vec3(0.2126, 0.7152, 0.0722));
+    vec3 haze = mix(cH, vec3(lum) * vec3(0.97, 1.0, 1.04), 0.5) * 1.12;
+    c = mix(c, haze, exp(-rd.y * 16.0));
+  }
   if (uMoonI > 0.0) c += scatter(rd, uMoonDir, uMie) * uMoonI;
   c += uNightColor * (0.4 + 0.6 * pow(1.0 - rd.y, 3.0));
   // overcast: flat, slightly brighter towards the horizon
   float ol = 0.75 + 0.25 * pow(1.0 - rd.y, 2.0);
   c = mix(c, uOvercastColor * ol, uOvercast);
   // below the horizon: dim towards a hazy sea colour
-  if (below < 0.0) c *= mix(1.0, 0.35, clamp(-below * 3.0, 0.0, 1.0));
+  if (below < 0.0) c *= mix(1.0, 0.45, clamp(-below * 1.5, 0.0, 1.0));
   gl_FragColor = vec4(c, 1.0);
 }
 `;
@@ -138,7 +148,7 @@ float cloudNoise(vec2 p) {
 float cloudDensity(vec2 p, float cover) {
   float n = cloudNoise(p);
   float c = 1.0 - cover;
-  return smoothstep(c, c + 0.34, n);
+  return smoothstep(c - 0.04, c + 0.3, n);
 }
 
 float hg(float mu, float g) {
@@ -193,7 +203,8 @@ void main() {
   // clouds: low cumulus layer + high cirrus, both lit by sun & sky ambient
   if (rd.y > 0.0 && (uCover > 0.01)) {
     float t = 1.0 / max(rd.y, 0.02);
-    vec2 p = rd.xz * t * 0.00042 + uWind * uTime * 0.0016;
+    // cloud deck ~1.4 km up; one noise tile spans ~4.5 km
+    vec2 p = rd.xz * t * 0.17 + uWind * uTime * 0.0016;
     float d = cloudDensity(p, uCover);
     if (d > 0.001) {
       // light march towards the sun for self-shadowing
@@ -217,11 +228,11 @@ void main() {
     }
     // cirrus
     if (uCloudDetail > 2.5 || uEnvPass > 0.5) {
-      vec2 cp = rd.xz * t * 0.00011 * vec2(1.0, 3.0) + uWind * uTime * 0.0006;
+      vec2 cp = rd.xz * t * vec2(0.045, 0.09) + uWind * uTime * 0.0006;
       float ci = texture2D(uNoiseTex, cp).g;
       ci = smoothstep(0.55, 0.95, ci) * smoothstep(0.0, 0.25, rd.y) * (0.35 + 0.65 * (1.0 - uCover));
       vec3 cc = uCloudSun * (0.6 + hg(sunMu, 0.6) * 2.0) + uCloudAmbient * 0.6;
-      col = mix(col, cc, ci * 0.45);
+      col = mix(col, cc, ci * 0.28);
     }
   }
   col += vec3(0.7, 0.78, 1.0) * uLightning * 0.6 * smoothstep(-0.1, 0.4, rd.y);

@@ -32,6 +32,7 @@ export class TextureFactory {
   private quad: THREE.Mesh;
   readonly cache = new Map<string, THREE.Texture>();
   readonly pbrCache = new Map<string, PBRTextures>();
+  readonly targets = new Map<string, THREE.WebGLRenderTarget>();
   maxSize = 1024;
   anisotropy = 4;
 
@@ -82,6 +83,7 @@ export class TextureFactory {
     mat.dispose();
     rt.texture.name = name;
     this.cache.set(name, rt.texture);
+    this.targets.set(name, rt);
     return rt.texture;
   }
 

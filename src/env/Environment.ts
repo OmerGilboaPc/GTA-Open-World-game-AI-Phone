@@ -252,7 +252,7 @@ export class Environment {
     const moonUp = smoothstep(-2, 8, (Math.asin(this.moonDir.y) * 180) / Math.PI);
 
     // ---- directional light: sun by day, moon at night ----
-    const sunIntensity = 3.6 * sunUp * this.w.sunVis * Math.min(1, sunLum * 1.35);
+    const sunIntensity = 4.6 * sunUp * this.w.sunVis * Math.min(1, sunLum * 1.35);
     const moonIntensity = 0.32 * moonUp * this.night * (0.3 + 0.7 * this.w.sunVis);
     const useSun = elDeg > -3;
     this.lightDir.copy(useSun ? this.sunDir : this.moonDir);
@@ -320,7 +320,7 @@ export class Environment {
     du.uCloudAmbient.value.copy(amb);
 
     // ---- fog ----
-    const fogBase = 0.0011 * this.w.fog;
+    const fogBase = 0.00045 * this.w.fog;
     G.uFogParams.value.set(fogBase, 0.018, 0, 0.995);
     G.uSunFogColor.value.copy(this.sunColor).multiplyScalar(sunUp * this.w.sunVis * 1.4 * (1 - this.w.overcast));
     G.uRain.value = this.w.rain;

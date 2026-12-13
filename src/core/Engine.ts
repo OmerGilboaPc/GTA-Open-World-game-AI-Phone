@@ -16,6 +16,8 @@ export class Engine {
   post!: PostFX;
   quality: QualitySettings;
   autoQuality = true;
+  /** Disable dynamic resolution (?fixed) - used for deterministic screenshots. */
+  fixedRes = new URLSearchParams(location.search).has('fixed');
   renderScale = 1;
   private updaters: Updater[] = [];
   private lateUpdaters: Updater[] = [];
@@ -48,6 +50,7 @@ export class Engine {
 
     const tier = detectTier(this.renderer.getContext() as WebGL2RenderingContext);
     this.quality = qualityFor(tier);
+    if (new URLSearchParams(location.search).has('q')) this.autoQuality = false;
     this.textures = new TextureFactory(this.renderer);
     this.textures.maxSize = this.quality.textureSize;
     this.textures.anisotropy = Math.min(this.quality.anisotropy, this.renderer.capabilities.getMaxAnisotropy());
@@ -153,7 +156,7 @@ export class Engine {
     if (ms <= 0 || ms > 500) return;
     this.emaFrame += (ms - this.emaFrame) * 0.05;
     this.fps = 1000 / this.emaFrame;
-    if (this.elapsed < 3) return;
+    if (this.elapsed < 3 || this.fixedRes) return;
     const target = 1000 / this.quality.targetFps;
     const dt = ms / 1000;
     if (this.emaFrame > target * 1.15) {

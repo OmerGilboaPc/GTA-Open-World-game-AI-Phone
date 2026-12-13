@@ -48,6 +48,7 @@ export class ChunkSet {
       b = new MeshBuilder(spec.extra ?? {});
       this.builders.set(k, b);
     }
+    b.setMatrix(null);
     return b;
   }
 

@@ -72,10 +72,13 @@ vec3 fRoomWall(float h) {
 // x along wall, y up), rd: view ray in wall space (z into the building).
 vec3 fInterior(vec2 p, vec3 rd, vec2 room, float depth, float seed, float lit, float lightH, float shop) {
   vec3 ro = vec3(p, 0.0);
-  float tx = (rd.x > 0.0 ? (room.x - p.x) : -p.x) / (abs(rd.x) < 1e-4 ? 1e-4 : rd.x);
-  float ty = (rd.y > 0.0 ? (room.y - p.y) : -p.y) / (abs(rd.y) < 1e-4 ? 1e-4 : rd.y);
+  // guard against axis-parallel rays (exactly horizontal view rays at eye height)
+  float rx = rd.x >= 0.0 ? max(rd.x, 1e-4) : min(rd.x, -1e-4);
+  float ry = rd.y >= 0.0 ? max(rd.y, 1e-4) : min(rd.y, -1e-4);
+  float tx = (rx > 0.0 ? (room.x - p.x) : -p.x) / rx;
+  float ty = (ry > 0.0 ? (room.y - p.y) : -p.y) / ry;
   float tz = depth / max(rd.z, 1e-3);
-  float t = min(min(tx, ty), tz);
+  float t = max(min(min(tx, ty), tz), 0.0);
   vec3 h = ro + rd * t;
   vec3 wallC = fRoomWall(fHash(vec2(seed, 3.1)));
   vec3 floorC = mix(vec3(0.32, 0.2, 0.12), vec3(0.6, 0.58, 0.55), step(0.5, fHash(vec2(seed, 7.7))));
@@ -111,7 +114,7 @@ vec3 fInterior(vec2 p, vec3 rd, vec2 room, float depth, float seed, float lit, f
     c = wallC * 0.85;
     shade = 0.65;
   }
-  float fall = exp(-h.z * 0.18);
+  float fall = exp(-clamp(h.z, 0.0, 20.0) * 0.18);
   vec3 lightC = fLightCol(lightH);
   vec3 dayL = vec3(uDayInt) * (0.25 + 0.5 * fall);
   vec3 nightL = lit * lightC * (1.6 + 1.6 * (1.0 - abs(h.y / room.y - 0.85))) * (0.55 + 0.45 * fall);
@@ -411,10 +414,10 @@ export function createFacadeMaterial(stucco: PBRTextures, simple: boolean) {
           FacadeOut fo;
           if (abs(fN.y) > 0.5) {
             // horizontal faces (caps / ledges) - plain stucco
-            fo.albedo = vColor * (0.6 + 0.45 * texture2D(uStuccoMap, vFUv * 0.25).r);
+            fo.albedo = vColor.rgb * (0.6 + 0.45 * texture2D(uStuccoMap, vFUv * 0.25).r);
             fo.rough = 0.9; fo.metal = 0.0; fo.emis = vec3(0.0); fo.nOff = vec3(0.0); fo.glass = 0.0;
           } else {
-            fo = fEval(vFUv, vColor, fRd, fT, fN, fLod > 0.5 ? 1.0 : 0.0);
+            fo = fEval(vFUv, vColor.rgb, fRd, fT, fN, fLod > 0.5 ? 1.0 : 0.0);
           }
           diffuseColor.rgb = fo.albedo;
           `,

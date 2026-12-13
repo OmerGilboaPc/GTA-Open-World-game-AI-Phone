@@ -1,35 +1,46 @@
 import './ui/styles.css';
-import * as THREE from 'three';
 import { Engine } from './core/Engine';
-import { patchMaterial } from './render/Globals';
+import { World } from './world/World';
+import { FlyCam } from './dev/FlyCam';
 
 const canvas = document.getElementById('game') as HTMLCanvasElement;
-const engine = new Engine(canvas);
-engine.init();
-
-// temporary test scene
-const ground = new THREE.Mesh(
-  new THREE.PlaneGeometry(2000, 2000).rotateX(-Math.PI / 2),
-  patchMaterial(new THREE.MeshStandardMaterial({ color: 0x555555, roughness: 0.9 }), { wet: 'ground' }),
-);
-ground.receiveShadow = true;
-engine.add(ground);
-for (let i = 0; i < 40; i++) {
-  const h = 10 + Math.random() * 80;
-  const b = new THREE.Mesh(
-    new THREE.BoxGeometry(20, h, 20).translate(0, h / 2, 0),
-    new THREE.MeshStandardMaterial({ color: new THREE.Color().setHSL(Math.random(), 0.3, 0.7), roughness: 0.6 }),
-  );
-  b.position.set((Math.random() - 0.5) * 600, 0, (Math.random() - 0.5) * 600);
-  b.castShadow = b.receiveShadow = true;
-  engine.add(b);
-}
-engine.camera.position.set(40, 8, 60);
-engine.camera.lookAt(0, 10, 0);
+const fill = document.getElementById('loading-fill') as HTMLElement;
+const text = document.getElementById('loading-text') as HTMLElement;
 const params = new URLSearchParams(location.search);
-if (params.has('t')) engine.env.time = parseFloat(params.get('t')!);
-if (params.has('w')) engine.env.setWeather(params.get('w') as any);
-engine.env.update(0, true);
-document.getElementById('loading')!.style.display = 'none';
-engine.start();
-(window as any).engine = engine;
+
+async function progress(p: number, msg: string) {
+  fill.style.width = `${Math.round(p * 100)}%`;
+  text.textContent = msg;
+  await new Promise((r) => requestAnimationFrame(() => r(null)));
+}
+
+async function boot() {
+  const engine = new Engine(canvas);
+  engine.init();
+  if (params.has('t')) engine.env.time = parseFloat(params.get('t')!);
+  if (params.has('w')) engine.env.setWeather(params.get('w') as any);
+  if (params.has('ts')) engine.env.timeScale = parseFloat(params.get('ts')!);
+
+  const world = new World(engine);
+  await world.build(progress);
+
+  const fly = new FlyCam(engine.camera, canvas);
+  const cam = (params.get('cam') ?? '112,1.7,40,-10,2').split(',').map(Number);
+  fly.set(cam[0], cam[1], cam[2], cam[3], cam[4]);
+  engine.onUpdate((dt) => {
+    fly.update(dt);
+    world.update(dt);
+  });
+
+  await progress(1, 'Ready');
+  engine.env.update(0, true);
+  document.getElementById('loading')!.style.display = 'none';
+  engine.start();
+  (window as any).engine = engine;
+  (window as any).world = world;
+}
+
+boot().catch((e) => {
+  console.error(e);
+  text.textContent = 'Error: ' + (e?.message ?? e);
+});

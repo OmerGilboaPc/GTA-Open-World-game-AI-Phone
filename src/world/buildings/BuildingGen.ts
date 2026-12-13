@@ -1,0 +1,220 @@
+import * as THREE from 'three';
+import { RNG } from '../../core/math';
+import { CURB_H, LAND, type Block, type CityPlan } from '../CityPlan';
+import type { ChunkSet } from '../Chunks';
+import type { CollisionWorld } from '../Collision';
+import type { MaterialLib } from '../../render/Materials';
+import { patchMaterial } from '../../render/Globals';
+import { createFacadeMaterial, FACADE_ATTRS } from './FacadeMaterial';
+import { SignAtlas } from './Signs';
+import { Lot, newAnchors, type Anchors, type Ctx } from './Kit';
+import { apartment, decoHotel, glassTower, house, mansion, mimoHotel, pavilion, shopBuilding } from './Archetypes';
+
+// Distributes architecture over the city plan. Every zone has its own lot
+// subdivision rules so streets read as distinct neighbourhoods.
+
+export interface BuildingSet {
+  anchors: Anchors;
+  facadeUniforms: { uDayInt: { value: number } };
+  signs: SignAtlas;
+  /** Open parking areas (x, z, w, d, rot) for parked cars. */
+  parking: { x: number; z: number; w: number; d: number; rot: number }[];
+  /** Park areas for trees / paths. */
+  parks: { x0: number; z0: number; x1: number; z1: number }[];
+}
+
+export function defineBuildingMaterials(chunks: ChunkSet, mats: MaterialLib, simpleFacade: boolean) {
+  const facade = createFacadeMaterial(mats.textures.stucco, simpleFacade);
+  chunks.define('facade', { material: facade.material, castShadow: true, receiveShadow: true, extra: FACADE_ATTRS });
+  chunks.define('trim', { material: mats.trim, castShadow: true, receiveShadow: true });
+  chunks.define('roof', { material: mats.roof, castShadow: false, receiveShadow: true, maxDist: 900 });
+  chunks.define('terracotta', { material: mats.terracotta, castShadow: true, receiveShadow: true });
+  chunks.define('metal', { material: mats.metal, castShadow: true, receiveShadow: true, maxDist: 420 });
+  chunks.define('paint', { material: mats.paint, castShadow: true, receiveShadow: true, maxDist: 420 });
+  chunks.define('wood', { material: mats.wood, castShadow: true, receiveShadow: true, maxDist: 500 });
+  chunks.define('fabric', { material: mats.fabric, castShadow: true, receiveShadow: true, maxDist: 500 });
+  chunks.define('neon', { material: mats.neon, castShadow: false, receiveShadow: false });
+  const glassRail = patchMaterial(
+    new THREE.MeshStandardMaterial({
+      vertexColors: true,
+      transparent: true,
+      opacity: 0.38,
+      roughness: 0.04,
+      metalness: 0.1,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    }),
+    { key: 'glassRail' },
+  );
+  chunks.define('glassRail', { material: glassRail, castShadow: false, receiveShadow: false, maxDist: 650, renderOrder: 5 });
+  return facade.uniforms;
+}
+
+/** Split a run of `len` metres into widths between min and max with gaps. */
+function splitRun(rng: RNG, len: number, min: number, max: number, gap: [number, number]): [number, number][] {
+  const out: [number, number][] = [];
+  let t = 0;
+  while (len - t >= min) {
+    let w = rng.range(min, max);
+    const rest = len - t - w;
+    if (rest < min + gap[1]) w = len - t; // absorb remainder
+    if (w > max * 1.35) {
+      // split the remainder in two
+      const h = w / 2 - gap[0] / 2;
+      out.push([t, h]);
+      out.push([t + h + gap[0], h]);
+      break;
+    }
+    out.push([t, w]);
+    t += w + rng.range(gap[0], gap[1]);
+  }
+  return out;
+}
+
+export function generateBuildings(plan: CityPlan, chunks: ChunkSet, col: CollisionWorld, signs: SignAtlas, seed = 1234): Omit<BuildingSet, 'facadeUniforms' | 'signs'> {
+  const rng = new RNG(seed);
+  const ctx: Ctx = { chunks, col, signs, rng, anchors: newAnchors() };
+  const parking: BuildingSet['parking'] = [];
+  const parks: BuildingSet['parks'] = [];
+  const y = CURB_H + 0.005;
+  let hotelIdx = 0;
+
+  const inner = (b: Block) => ({ x0: b.x0 + b.sidewalk, x1: b.x1 - b.sidewalk, z0: b.z0 + b.sidewalk, z1: b.z1 - b.sidewalk });
+
+  for (const b of plan.blocks) {
+    const I = inner(b);
+    const bw = I.x1 - I.x0,
+      bd = I.z1 - I.z0;
+    switch (b.zone) {
+      case 'deco': {
+        // east half: Art Deco hotels on Ocean Drive; west half: MiMo resorts on Collins
+        const dDeco = Math.min(44, bw * 0.47);
+        for (const [s, w] of splitRun(rng, bd, 17, 30, [0.8, 2.2])) {
+          const lot = new Lot(I.x1, y, I.z0 + s + w / 2, 1, 0, w, dDeco);
+          decoHotel(ctx, lot, hotelIdx++);
+        }
+        const dMimo = bw - dDeco - 3.5;
+        for (const [s, w] of splitRun(rng, bd, 36, 50, [3, 6])) {
+          const lot = new Lot(I.x0, y, I.z0 + s + w / 2, -1, 0, w, dMimo);
+          mimoHotel(ctx, lot, hotelIdx++);
+        }
+        break;
+      }
+      case 'towers': {
+        // Collins side towers, Washington side shops + apartments
+        const dT = bw * 0.55;
+        for (const [s, w] of splitRun(rng, bd, 44, 52, [4, 7])) {
+          const lot = new Lot(I.x1, y, I.z0 + s + w / 2, 1, 0, w, dT);
+          if (rng.chance(0.8)) glassTower(ctx, lot, { minFloors: 18, maxFloors: 46 });
+          else mimoHotel(ctx, lot, hotelIdx++);
+        }
+        const dS = bw - dT - 4;
+        for (const [s, w] of splitRun(rng, bd, 12, 22, [0, 0.6])) {
+          const lot = new Lot(I.x0, y, I.z0 + s + w / 2, -1, 0, w, rng.range(dS * 0.5, dS));
+          if (rng.chance(0.75)) shopBuilding(ctx, lot);
+          else apartment(ctx, lot);
+        }
+        break;
+      }
+      case 'commercial': {
+        const dC = 34;
+        for (const [s, w] of splitRun(rng, bd, 30, 46, [2, 5])) {
+          const lot = new Lot(I.x1, y, I.z0 + s + w / 2, 1, 0, w, dC);
+          if (rng.chance(0.55)) mimoHotel(ctx, lot, hotelIdx++);
+          else apartment(ctx, lot);
+        }
+        const dS = 26;
+        for (const [s, w] of splitRun(rng, bd, 10, 20, [0, 0.5])) {
+          const lot = new Lot(I.x0, y, I.z0 + s + w / 2, -1, 0, w, dS);
+          shopBuilding(ctx, lot);
+        }
+        // surface parking between the rows
+        const px0 = I.x0 + dS + 2,
+          px1 = I.x1 - dC - 2;
+        if (px1 - px0 > 12) parking.push({ x: (px0 + px1) / 2, z: (I.z0 + I.z1) / 2, w: px1 - px0, d: bd - 6, rot: 0 });
+        break;
+      }
+      case 'plaza': {
+        if (b.col < 0) {
+          // north promenade: pavilions on the bay end
+          for (let x = I.x0 + 40; x < I.x1 - 60; x += 140) {
+            const lot = new Lot(x, y, I.z1, 0, 1, 22, 14);
+            pavilion(ctx, lot);
+          }
+          for (let x = I.x0 + 6; x < I.x1 - 4; x += 11) ctx.anchors.palms.push({ x, z: I.z1 - 3, kind: 0, h: rng.range(9, 14) });
+          parks.push(I);
+          break;
+        }
+        // Lincoln Road mall: shops facing the pedestrian street on the south side
+        for (const [s, w] of splitRun(rng, bw, 10, 18, [0, 0.4])) {
+          const lot = new Lot(I.x0 + s + w / 2, y, I.z1, 0, 1, w, 24);
+          shopBuilding(ctx, lot);
+        }
+        // and the north side facing 17th St
+        for (const [s, w] of splitRun(rng, bw, 26, 40, [2, 4])) {
+          const lot = new Lot(I.x0 + s + w / 2, y, I.z0, 0, -1, w, 30);
+          if (rng.chance(0.5)) apartment(ctx, lot);
+          else shopBuilding(ctx, lot);
+        }
+        // central plaza with a pavilion and palms
+        const cz = (I.z0 + 30 + I.z1 - 24) / 2;
+        const lot = new Lot((I.x0 + I.x1) / 2, y, cz + 8, 0, 1, 18, 12);
+        pavilion(ctx, lot);
+        for (let x = I.x0 + 8; x < I.x1 - 6; x += 9) {
+          ctx.anchors.palms.push({ x, z: cz + 14, kind: 1, h: rng.range(8, 12) });
+          if (Math.abs(x - (I.x0 + I.x1) / 2) > 14) ctx.anchors.palms.push({ x: x + 4, z: cz - 8, kind: 0, h: rng.range(8, 12) });
+        }
+        break;
+      }
+      case 'residential': {
+        // walk-ups facing the cross streets (north and south edges)
+        const d = Math.min(40, bd / 2 - 3);
+        for (const side of [-1, 1]) {
+          for (const [s, w] of splitRun(rng, bw, 16, 28, [1.5, 4])) {
+            const lot = side < 0 ? new Lot(I.x0 + s + w / 2, y, I.z0, 0, -1, w, d) : new Lot(I.x0 + s + w / 2, y, I.z1, 0, 1, w, d);
+            if (rng.chance(0.12)) house(ctx, lot);
+            else apartment(ctx, lot);
+          }
+        }
+        break;
+      }
+      case 'park': {
+        parks.push(I);
+        const lot = new Lot((I.x0 + I.x1) / 2, y, I.z1 - 4, 0, 1, 16, 10);
+        pavilion(ctx, lot);
+        break;
+      }
+      case 'houses': {
+        const d = bd / 2 - 0.5;
+        for (const side of [-1, 1]) {
+          for (const [s, w] of splitRun(rng, bw, 24, 32, [0, 0])) {
+            const lot = side < 0 ? new Lot(I.x0 + s + w / 2, y, I.z0, 0, -1, w, d) : new Lot(I.x0 + s + w / 2, y, I.z1, 0, 1, w, d);
+            house(ctx, lot);
+          }
+        }
+        break;
+      }
+      case 'waterfront': {
+        // mansions facing Bayshore Drive, gardens and docks on the bay
+        const d = I.x1 - (LAND.x0 + 1);
+        for (const [s, w] of splitRun(rng, bd, 30, 42, [0, 0])) {
+          const lot = new Lot(I.x1, y, I.z0 + s + w / 2, 1, 0, w, d);
+          mansion(ctx, lot);
+        }
+        break;
+      }
+      case 'south': {
+        // marina park: restaurants, palms, docks along the channel
+        parks.push(I);
+        for (let x = I.x0 + 60; x < I.x1 - 40; x += 120) {
+          const lot = new Lot(x, y, I.z0 + 4, 0, -1, 24, 16);
+          pavilion(ctx, lot);
+        }
+        for (let x = I.x0 + 20; x < I.x1 - 10; x += 26) ctx.anchors.docks.push({ x, z: LAND.z1, rot: 0, len: rng.range(26, 40) });
+        for (let x = I.x0 + 5; x < I.x1 - 5; x += 10) ctx.anchors.palms.push({ x: x + rng.range(-2, 2), z: I.z1 - 4, kind: 0, h: rng.range(9, 15) });
+        break;
+      }
+    }
+  }
+  return { anchors: ctx.anchors, parking, parks };
+}

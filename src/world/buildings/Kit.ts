@@ -29,7 +29,7 @@ export interface Facade {
 export interface Anchors {
   palms: { x: number; z: number; kind: number; h: number }[];
   cafes: { x: number; z: number; rot: number }[];
-  pools: { x: number; z: number; w: number; d: number; rot: number }[];
+  pools: { x: number; z: number; w: number; d: number; rot: number; y?: number }[];
   docks: { x: number; z: number; rot: number; len: number }[];
   entrances: { x: number; z: number }[];
   acUnits: { x: number; y: number; z: number; rot: number }[];
@@ -292,9 +292,27 @@ export function signQuad(b: MeshBuilder, e: SignEntry, cx: number, cy: number, z
 }
 
 /** Vertical blade sign quad (double sided via material), perpendicular to the facade. */
-export function bladeQuad(b: MeshBuilder, e: SignEntry, x: number, y0: number, z: number, h: number) {
+export function bladeQuad(b: MeshBuilder, e: SignEntry, x: number, y0: number, z: number, h: number, flip = false) {
   const w = h * e.aspect;
   b.setColor([1, 1, 1]);
+  if (flip) {
+    b.quad(
+      [
+        [x, y0, z + w / 2],
+        [x, y0, z - w / 2],
+        [x, y0 + h, z - w / 2],
+        [x, y0 + h, z + w / 2],
+      ],
+      [1, 0, 0],
+      [
+        [e.u0, e.v0],
+        [e.u1, e.v0],
+        [e.u1, e.v1],
+        [e.u0, e.v1],
+      ],
+    );
+    return;
+  }
   b.quad(
     [
       [x, y0, z - w / 2],
