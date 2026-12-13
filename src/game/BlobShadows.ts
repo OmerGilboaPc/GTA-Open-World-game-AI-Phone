@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { patchMaterial } from '../render/Globals';
 
 // Soft contact shadows: one instanced draw of blurred ellipses under every
 // character and vehicle. They ground objects that are too far away for the
@@ -27,7 +28,12 @@ export class BlobShadows {
       polygonOffsetUnits: -2,
       fog: false,
     });
-    mat.onBeforeCompile = (s) => {
+    // through patchMaterial: the engine re-patches every scene material and
+    // would drop a bare onBeforeCompile
+    patchMaterial(mat, {
+      key: 'blob',
+      noShadows: true,
+      custom: (s) => {
       s.vertexShader = s.vertexShader
         .replace('#include <common>', '#include <common>\nvarying vec2 vB;\nvarying float vS;')
         .replace(
@@ -46,10 +52,10 @@ export class BlobShadows {
           '#include <color_fragment>',
           `#include <color_fragment>
            float r = length(vB);
-           diffuseColor.a = vS * smoothstep(1.0, 0.15, r) * smoothstep(1.0, 0.0, r);`,
+           diffuseColor.a = vS * (1.0 - smoothstep(0.15, 1.0, r)) * (1.0 - smoothstep(0.0, 1.0, r));`,
         );
-    };
-    mat.customProgramCacheKey = () => 'blob';
+      },
+    });
     this.mesh = new THREE.InstancedMesh(geo, mat, max);
     this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     this.mesh.setColorAt(0, this.c.setRGB(1, 1, 1));
