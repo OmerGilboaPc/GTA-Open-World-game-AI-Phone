@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { G, patchMaterial } from '../render/Globals';
+import { mergeVertices, toCreasedNormals } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { MeshBuilder } from '../world/MeshBuilder';
 
 // Procedural car bodies: a lofted body with superelliptic sections, wheel
@@ -223,10 +224,6 @@ export function buildCarGeometry(spec: CarSpec, lod: number): THREE.BufferGeomet
     setPart(PART.PAINT);
     b.setColor(white);
     for (const sx of [-1, 1]) b.box(sx * (hw + 0.06), belt + 0.06, cab1 - ws * 0.95, 0.16, 0.12, 0.2);
-    // door handles / chrome strip
-    setPart(PART.CHROME);
-    b.setColor([0.8, 0.8, 0.82]);
-    for (const sx of [-1, 1]) b.box(sx * (hw * 0.995), belt - 0.15, (cab0 + cab1) / 2 - 0.25, 0.01, 0.03, 1.3);
   }
   // roof equipment
   if (spec.type === 'police') {
@@ -242,7 +239,8 @@ export function buildCarGeometry(spec: CarSpec, lod: number): THREE.BufferGeomet
     b.setColor([1.0, 0.85, 0.3]);
     b.box(0, roof + 0.02, (cab0 + cab1) / 2 - 0.1, 0.62, 0.2, 0.26);
   }
-  return b.build();
+  // smooth the lofted skin but keep crisp creases (bumpers, glass edges)
+  return mergeVertices(toCreasedNormals(b.build(), 0.62));
 }
 
 export function buildWheelGeometry(lod: number): THREE.BufferGeometry {
@@ -315,14 +313,43 @@ export function buildWheelGeometry(lod: number): THREE.BufferGeometry {
   return b.build();
 }
 
-/** One material for every car part: part id selects the BRDF; instance data drives lights. */
-export function createCarMaterial(): THREE.MeshStandardMaterial {
-  const m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.3, metalness: 0.4 });
+/**
+ * One material for every part of one car type: part id selects the BRDF,
+ * instance data drives lights. Paint gets a clear coat, panel seams and door
+ * handles; lamps get projector / LED detail. Seam positions come from the spec.
+ */
+export function createCarMaterial(spec: CarSpec | null = null): THREE.MeshPhysicalMaterial {
+  const m = new THREE.MeshPhysicalMaterial({ vertexColors: true, roughness: 0.3, metalness: 0.4, clearcoat: 1, clearcoatRoughness: 0.06 });
+  // seam layout (object space, +z = front)
+  const u = { hood: 99, trunk: -99, d0: 99, dB: 99, d2: 99, belt: 1, sill: 0.3, hw: 0.9 };
+  const arch = new THREE.Vector4(99, 99, 0, 0);
+  if (spec) {
+    const hw = spec.W / 2;
+    const axF = spec.wheelbase / 2 + (spec.type === 'sports' ? 0.05 : 0),
+      axR = -spec.wheelbase / 2;
+    const archR = spec.wheelR + 0.09;
+    u.hood = spec.cab1 + spec.ws + 0.05;
+    u.trunk = spec.type === 'suv' ? -99 : spec.cab0 - spec.rw - 0.04;
+    u.d0 = Math.min(spec.cab1 + spec.ws - 0.12, axF - archR - 0.06);
+    const twoDoor = spec.type === 'sports';
+    u.dB = twoDoor ? (spec.cab0 + spec.cab1) / 2 - 0.3 : (spec.cab0 + spec.cab1) / 2 - 0.05;
+    u.d2 = twoDoor ? 99 : Math.max(axR + archR * 0.55, spec.cab0 + 0.15);
+    u.belt = spec.belt;
+    u.sill = spec.sill;
+    u.hw = hw;
+    arch.set(axF, axR, archR, spec.wheelR);
+  }
+  const uniforms = {
+    uSeamA: { value: new THREE.Vector4(u.hood, u.trunk, u.d0, u.dB) },
+    uSeamB: { value: new THREE.Vector4(u.d2, u.belt, u.sill, u.hw) },
+    uArch: { value: arch },
+  };
   patchMaterial(m, {
     wet: 'surface',
     key: 'car',
     custom: (s) => {
       s.uniforms.uTimeC = G.uTime;
+      Object.assign(s.uniforms, uniforms);
       s.vertexShader = s.vertexShader
         .replace(
           '#include <common>',
@@ -330,12 +357,16 @@ export function createCarMaterial(): THREE.MeshStandardMaterial {
            attribute float aPart;
            attribute vec4 iLights;
            varying float vPart;
-           varying vec4 vLights;`,
+           varying vec4 vLights;
+           varying vec3 vLocal;
+           varying vec2 vCUv;`,
         )
         .replace(
           '#include <color_vertex>',
           `#include <color_vertex>
            vPart = aPart;
+           vLocal = position;
+           vCUv = uv;
            #ifdef USE_INSTANCING
              vLights = iLights;
              #ifdef USE_INSTANCING_COLOR
@@ -352,13 +383,56 @@ export function createCarMaterial(): THREE.MeshStandardMaterial {
           `#include <common>
            varying float vPart;
            varying vec4 vLights;
-           uniform float uTimeC;`,
+           varying vec3 vLocal;
+           varying vec2 vCUv;
+           uniform float uTimeC;
+           uniform vec4 uSeamA;
+           uniform vec4 uSeamB;
+           uniform vec4 uArch;
+           // anti-aliased thin line at coordinate c (metres)
+           float sbLine(float c, float w) {
+             float fw = max(fwidth(c), 1e-4);
+             return 1.0 - smoothstep(w, w + fw * 1.2, abs(c));
+           }`,
+        )
+        .replace(
+          '#include <color_fragment>',
+          `#include <color_fragment>
+           int sbP = int(vPart + 0.5);
+           float sbSeam = 0.0;
+           float sbHandle = 0.0;
+           vec2 sbLampUV = vCUv;
+           if (sbP == 0) {
+             vec3 lp = vLocal;
+             float side = smoothstep(uSeamB.w * 0.72, uSeamB.w * 0.86, abs(lp.x));
+             float top = 1.0 - side;
+             float doorY = step(uSeamB.z + 0.05, lp.y) * step(lp.y, uSeamB.y + 0.03);
+             // keep door seams out of the wheel arches
+             float archF = length(vec2(lp.z - uArch.x, lp.y - uArch.w));
+             float archR = length(vec2(lp.z - uArch.y, lp.y - uArch.w));
+             float outArch = step(uArch.z + 0.04, min(archF, archR));
+             float sd = sbLine(lp.z - uSeamA.z, 0.004) + sbLine(lp.z - uSeamA.w, 0.004) + sbLine(lp.z - uSeamB.x, 0.004);
+             sbSeam += sd * side * doorY * outArch;
+             // door bottom edge
+             float zLo = min(uSeamA.z, min(uSeamA.w, uSeamB.x)), zHi = uSeamA.z;
+             float inDoors = step(min(uSeamB.x, uSeamA.w), lp.z) * step(lp.z, zHi);
+             sbSeam += sbLine(lp.y - (uSeamB.z + 0.06), 0.004) * side * inDoors * outArch;
+             // hood and boot lid
+             sbSeam += (sbLine(lp.z - uSeamA.x, 0.004) + sbLine(lp.z - uSeamA.y, 0.004)) * top * step(uSeamB.y - 0.1, lp.y);
+             sbSeam = clamp(sbSeam, 0.0, 1.0);
+             // handles just ahead of each door's rear edge
+             float hy = step(abs(lp.y - (uSeamB.y - 0.13)), 0.022);
+             float h1 = step(abs(lp.z - (uSeamA.w + 0.24)), 0.09);
+             float h2 = step(abs(lp.z - (uSeamB.x + 0.24)), 0.09) * step(uSeamB.x, 50.0);
+             sbHandle = hy * max(h1, h2) * side;
+             diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.75, 0.76, 0.78), sbHandle);
+             diffuseColor.rgb *= 1.0 - 0.8 * sbSeam;
+           }`,
         )
         .replace(
           '#include <roughnessmap_fragment>',
           `#include <roughnessmap_fragment>
-           int sbP = int(vPart + 0.5);
-           if (sbP == 0) roughnessFactor = 0.22;
+           if (sbP == 0) roughnessFactor = mix(0.32, 0.6, sbSeam);
            else if (sbP == 1) roughnessFactor = 0.55;
            else if (sbP == 2) roughnessFactor = 0.12;
            else if (sbP == 3) roughnessFactor = 0.03;
@@ -368,16 +442,42 @@ export function createCarMaterial(): THREE.MeshStandardMaterial {
         .replace(
           '#include <metalnessmap_fragment>',
           `#include <metalnessmap_fragment>
-           if (sbP == 0) metalnessFactor = 0.45;
+           if (sbP == 0) metalnessFactor = mix(0.35, 1.0, sbHandle);
            else if (sbP == 2) metalnessFactor = 1.0;
            else metalnessFactor = 0.0;
-           if (sbP == 3) diffuseColor.rgb = vec3(0.012, 0.014, 0.018);`,
+           if (sbP == 0 && sbHandle > 0.5) roughnessFactor = 0.15;
+           if (sbP == 3) diffuseColor.rgb = vec3(0.012, 0.014, 0.018);
+           // lamp housings: chrome reflector bowls around the emitters
+           float sbLampCore = 0.0;
+           if (sbP == 4) {
+             vec2 q = vec2(fract(sbLampUV.x * 2.0) - 0.5, sbLampUV.y - 0.5) * vec2(1.15, 1.0);
+             float r = length(q);
+             sbLampCore = smoothstep(0.3, 0.2, r);
+             float bowl = smoothstep(0.5, 0.42, r);
+             diffuseColor.rgb = mix(vec3(0.02), vec3(0.85), bowl);
+             metalnessFactor = bowl;
+             roughnessFactor = mix(0.3, 0.08, bowl);
+           } else if (sbP == 5) {
+             // LED bar with segments over a dark red lens
+             float bar = step(abs(sbLampUV.y - 0.5), 0.2);
+             float seg = step(0.18, fract(sbLampUV.x * 7.0));
+             sbLampCore = bar * seg;
+             diffuseColor.rgb = vec3(0.25, 0.01, 0.01);
+             roughnessFactor = 0.08;
+           }`,
+        )
+        .replace(
+          '#include <lights_physical_fragment>',
+          `#include <lights_physical_fragment>
+           #ifdef USE_CLEARCOAT
+             material.clearcoat = sbP == 0 ? (1.0 - sbSeam) : (sbP == 3 || sbP == 4 || sbP == 5 ? 1.0 : 0.0);
+           #endif`,
         )
         .replace(
           '#include <emissivemap_fragment>',
           `#include <emissivemap_fragment>
-           if (sbP == 4) totalEmissiveRadiance += vec3(1.0, 0.95, 0.86) * (0.15 + vLights.x * 9.0);
-           else if (sbP == 5) totalEmissiveRadiance += vec3(1.0, 0.05, 0.02) * (0.05 + vLights.x * 1.4 + vLights.y * 6.0);
+           if (sbP == 4) totalEmissiveRadiance += vec3(1.0, 0.95, 0.86) * (0.04 + vLights.x * 9.0) * (0.25 + 0.75 * sbLampCore) * (1.0 + sbLampCore);
+           else if (sbP == 5) totalEmissiveRadiance += vec3(1.0, 0.05, 0.02) * ((0.02 + vLights.x * 1.6 + vLights.y * 7.0) * (0.2 + sbLampCore));
            else if (sbP == 6) {
              float ph = fract(uTimeC * 2.2 + vLights.w);
              vec3 rb = mix(vec3(1.0, 0.04, 0.04), vec3(0.05, 0.2, 1.0), step(0.5, ph));

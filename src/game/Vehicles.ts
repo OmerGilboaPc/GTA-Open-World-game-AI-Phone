@@ -269,7 +269,8 @@ export class VehicleSystem {
   readonly group = new THREE.Group();
   private bodies = new Map<string, THREE.InstancedMesh>();
   private wheels: THREE.InstancedMesh[] = [];
-  private material: THREE.MeshStandardMaterial;
+  private material: THREE.MeshPhysicalMaterial;
+  private bodyMats = new Map<CarType, THREE.MeshPhysicalMaterial>();
   private maxPerType = 48;
   private lights = new Map<string, THREE.InstancedBufferAttribute>();
   private frustum = new THREE.Frustum();
@@ -285,12 +286,14 @@ export class VehicleSystem {
     this.maxPerType = maxVehicles;
     this.material = createCarMaterial();
     for (const t of TYPES) {
+      const bodyMat = createCarMaterial(CAR_SPECS[t]);
+      this.bodyMats.set(t, bodyMat);
       for (const lod of [0, 1]) {
         const geo = buildCarGeometry(CAR_SPECS[t], lod);
         const lightsAttr = new THREE.InstancedBufferAttribute(new Float32Array(this.maxPerType * 4), 4);
         lightsAttr.setUsage(THREE.DynamicDrawUsage);
         geo.setAttribute('iLights', lightsAttr);
-        const mesh = new THREE.InstancedMesh(geo, this.material, this.maxPerType);
+        const mesh = new THREE.InstancedMesh(geo, bodyMat, this.maxPerType);
         mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
         mesh.setColorAt(0, new THREE.Color(1, 1, 1));
         mesh.instanceColor!.setUsage(THREE.DynamicDrawUsage);
