@@ -2,6 +2,7 @@ import './ui/styles.css';
 import { Engine } from './core/Engine';
 import { World } from './world/World';
 import { FlyCam } from './dev/FlyCam';
+import { Game } from './game/Game';
 
 const canvas = document.getElementById('game') as HTMLCanvasElement;
 const fill = document.getElementById('loading-fill') as HTMLElement;
@@ -22,22 +23,34 @@ async function boot() {
   if (params.has('ts')) engine.env.timeScale = parseFloat(params.get('ts')!);
 
   const world = new World(engine);
-  await world.build(progress);
+  await world.build(async (p, m) => progress(p * 0.85, m));
+  (window as any).engine = engine;
+  (window as any).world = world;
 
-  const fly = new FlyCam(engine.camera, canvas);
-  const cam = (params.get('cam') ?? '112,1.7,40,-10,2').split(',').map(Number);
-  fly.set(cam[0], cam[1], cam[2], cam[3], cam[4]);
-  engine.onUpdate((dt) => {
-    fly.update(dt);
-    world.update(dt);
-  });
+  if (params.has('cam')) {
+    // developer fly camera
+    const fly = new FlyCam(engine.camera, canvas);
+    const cam = params.get('cam')!.split(',').map(Number);
+    fly.set(cam[0], cam[1], cam[2], cam[3], cam[4]);
+    engine.onUpdate((dt) => {
+      fly.update(dt);
+      world.update(dt);
+    });
+  } else {
+    const game = new Game(engine, world);
+    await game.load((f) => progress(0.85 + f * 0.13, 'Meeting the locals'));
+    game.start();
+    engine.onUpdate((dt) => {
+      game.update(dt);
+      world.update(dt);
+    });
+    (window as any).game = game;
+  }
 
   await progress(1, 'Ready');
   engine.env.update(0, true);
   document.getElementById('loading')!.style.display = 'none';
   engine.start();
-  (window as any).engine = engine;
-  (window as any).world = world;
 }
 
 boot().catch((e) => {

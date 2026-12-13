@@ -12,6 +12,7 @@ import { SignAtlas } from './buildings/Signs';
 import { defineBuildingMaterials, generateBuildings, type BuildingSet } from './buildings/BuildingGen';
 import { Vegetation } from './Vegetation';
 import { PropBuilder, definePropMaterials } from './Props';
+import { buildParking, buildSignals, type ParkingStall, type SignalHead } from './RoadFurniture';
 
 export type Progress = (p: number, msg: string) => Promise<void>;
 
@@ -30,6 +31,8 @@ export class World {
   vegetation!: Vegetation;
   props!: PropBuilder;
   ground!: GroundBuilder;
+  signals: SignalHead[] = [];
+  parkingStalls: ParkingStall[] = [];
   private facadeUniforms!: { uDayInt: { value: number } };
   private visTimer = 0;
 
@@ -72,6 +75,8 @@ export class World {
     definePropMaterials(this.chunks, this.mats, e.textures);
     this.props = new PropBuilder(this.plan, this.chunks, this.collision);
     this.props.build(this.buildings.anchors, this.ground.serpentine);
+    this.signals = buildSignals(this.plan, this.chunks, this.collision);
+    this.parkingStalls = buildParking(this.plan, this.chunks, this.buildings.parking);
     await tick();
 
     await progress(0.82, 'Assembling the district');
