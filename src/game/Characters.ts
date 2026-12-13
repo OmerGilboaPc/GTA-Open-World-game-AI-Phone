@@ -318,6 +318,14 @@ export class Character {
     if (la) la.timeScale = ts;
   }
 
+  private shadow = true;
+  /** Toggle sun-shadow casting (far characters use blob shadows instead). */
+  setShadow(on: boolean) {
+    if (on === this.shadow) return;
+    this.shadow = on;
+    for (const o of [this.hi, this.lo]) o.traverse((c) => ((c as THREE.Mesh).isMesh ? ((c as THREE.Mesh).castShadow = on) : null));
+  }
+
   setLod(lod: number) {
     if (lod === this.lod) return;
     this.lod = lod;

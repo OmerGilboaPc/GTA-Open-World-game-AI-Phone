@@ -21,7 +21,8 @@ const tick = () => new Promise<void>((r) => setTimeout(r, 0));
 /** Owns the static city: plan, ground, buildings, terrain, water. */
 export class World {
   readonly plan = new CityPlan();
-  readonly chunks = new ChunkSet(120, 'city');
+  readonly chunks = new ChunkSet(240, 'city');
+  private hiddenMats = new Set<string>();
   readonly collision = new CollisionWorld();
   mats!: MaterialLib;
   ocean!: Ocean;
@@ -96,7 +97,10 @@ export class World {
     this.visTimer -= dt;
     if (this.visTimer <= 0) {
       this.visTimer = 0.25;
-      this.chunks.updateVisibility(cam.position, this.engine.quality.drawDistance / 1400);
+      // light pools only exist once the street lights are on
+      this.hiddenMats.clear();
+      if (G.uCityLights.value < 0.02) this.hiddenMats.add('lightPool');
+      this.chunks.updateVisibility(cam.position, this.engine.quality.drawDistance / 1400, this.hiddenMats);
     }
   }
 

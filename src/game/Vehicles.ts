@@ -298,7 +298,8 @@ export class VehicleSystem {
         mesh.setColorAt(0, new THREE.Color(1, 1, 1));
         mesh.instanceColor!.setUsage(THREE.DynamicDrawUsage);
         mesh.count = 0;
-        mesh.castShadow = true;
+        // distant cars rely on blob shadows (saves a shadow pass per type)
+        mesh.castShadow = lod === 0;
         mesh.receiveShadow = true;
         mesh.frustumCulled = false;
         this.group.add(mesh);
@@ -550,6 +551,7 @@ export class VehicleSystem {
     }
     for (const [k, mesh] of this.bodies) {
       mesh.count = this.counts.get(k)!;
+      mesh.visible = mesh.count > 0;
       if (mesh.count) {
         mesh.instanceMatrix.needsUpdate = true;
         mesh.instanceColor!.needsUpdate = true;
@@ -558,6 +560,8 @@ export class VehicleSystem {
     }
     this.wheels[0].count = w0;
     this.wheels[1].count = w1;
+    this.wheels[0].visible = w0 > 0;
+    this.wheels[1].visible = w1 > 0;
     this.wheels[0].instanceMatrix.needsUpdate = w0 > 0;
     this.wheels[1].instanceMatrix.needsUpdate = w1 > 0;
   }

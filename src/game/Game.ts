@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { BlobShadows } from './BlobShadows';
 import { clamp } from '../core/math';
 import type { Engine } from '../core/Engine';
 import type { World } from '../world/World';
@@ -41,6 +42,7 @@ export class Game {
   hint = '';
   /** dev: fixed camera [x,y,z, targetX,targetY,targetZ] */
   debugCam: number[] | null = null;
+  readonly blobs = new BlobShadows(160);
 
   constructor(
     readonly engine: Engine,
@@ -57,6 +59,7 @@ export class Game {
     this.player = new Player(char, this.world.plan, this.world.collision);
     this.engine.add(char.root);
     this.engine.add(this.vehicles.group);
+    this.engine.add(this.blobs.mesh);
     this.traffic = new Traffic(this.world.plan, this.vehicles, this.world.signals, this.world.parkingStalls, this.engine.quality.traffic);
     this.engine.add(this.traffic.bulbs);
     this.traffic.onHonk = (v) => this.onHorn?.(v);
@@ -80,6 +83,31 @@ export class Game {
       if (speed > 6) this.peds.scare(x, z, 20);
       this.onImpact?.(speed, x, z);
     };
+  }
+
+  /** Contact shadows under people and cars (the far ones cast no sun shadow). */
+  private updateBlobs(night: number) {
+    const b = this.blobs;
+    const cam = this.engine.camera.position;
+    const k = 1 - night * 0.35;
+    b.begin();
+    if (!this.vehicle) {
+      const p = this.player.pos;
+      b.add(p.x, p.y, p.z, 0.8, 0.8, 0, 0.32 * k);
+    }
+    for (const p of this.peds.peds) {
+      if (!p.char.root.visible || p.state === 'down') continue;
+      const d = Math.hypot(p.x - cam.x, p.z - cam.z);
+      if (d > 110) continue;
+      b.add(p.x, p.y, p.z, 0.85, 0.85, 0, (d < 22 ? 0.3 : 0.5) * k);
+    }
+    for (const o of this.police.officers) if (o.active) b.add(o.x, o.y, o.z, 0.85, 0.85, 0, 0.3 * k);
+    for (const v of this.vehicles.vehicles) {
+      const d = Math.hypot(v.x - cam.x, v.z - cam.z);
+      if (d > 260 || v.inWater) continue;
+      b.add(v.x, v.y, v.z, v.spec.W * 1.3, v.spec.L * 1.12, v.heading, (d < 60 ? 0.45 : 0.7) * k);
+    }
+    b.end();
   }
 
   private busted() {
@@ -262,6 +290,7 @@ export class Game {
     this.updateCamera(dt);
     this.player.char.update(dt);
     this.vehicles.render(this.engine.camera, clamp(night * 2.5 - 0.5, 0, 1));
+    this.updateBlobs(night);
     input.endFrame();
   }
 }

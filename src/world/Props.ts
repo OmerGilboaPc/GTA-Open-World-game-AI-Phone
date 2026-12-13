@@ -93,7 +93,7 @@ export function definePropMaterials(chunks: ChunkSet, mats: MaterialLib, tf: Tex
       s.uniforms.uCityLightsP = G.uCityLights;
     },
   });
-  chunks.define('water', { material: water, castShadow: false, receiveShadow: true, maxDist: 700, renderOrder: 4 });
+  chunks.define('water', { material: water, castShadow: false, receiveShadow: true, maxDist: 320, renderOrder: 4 });
 
   // additive light pools under street lights (night only)
   const poolTex = tf.bake(

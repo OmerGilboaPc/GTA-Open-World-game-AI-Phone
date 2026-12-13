@@ -395,6 +395,7 @@ export class Pedestrians {
       }
       ch.setVisible(true);
       ch.setLod(d < 24 ? 0 : 1);
+      ch.setShadow(d < 22);
       p.animAcc += dt;
       const every = d < 45 ? 1 : d < 90 ? 2 : 4;
       if (this.frame % every === p.char.root.id % every) {

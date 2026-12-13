@@ -74,11 +74,18 @@ export class ChunkSet {
     return this.group;
   }
 
-  /** Distance-based visibility (call every few frames). */
-  updateVisibility(cam: THREE.Vector3, distMul = 1) {
+  /** Distance-based visibility (call every few frames). `hidden` materials are skipped entirely. */
+  updateVisibility(cam: THREE.Vector3, distMul = 1, hidden: Set<string> | null = null) {
     for (const m of this.meshes) {
+      if (hidden && hidden.has(m.name.slice(0, m.name.indexOf('|')))) {
+        m.visible = false;
+        continue;
+      }
       const md = m.userData.maxDist as number;
-      if (md === Infinity) continue;
+      if (md === Infinity) {
+        m.visible = true;
+        continue;
+      }
       const s = m.geometry.boundingSphere!;
       const d = s.center.distanceTo(cam) - s.radius;
       m.visible = d < md * distMul;

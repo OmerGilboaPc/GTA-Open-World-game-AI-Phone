@@ -52,7 +52,7 @@ export class Police {
   private unseen = 0;
   private crimeCooldown = 0;
   readonly units: Unit[] = [];
-  private officers: Officer[] = [];
+  readonly officers: Officer[] = [];
   private adj = new Map<Intersection, Intersection[]>();
   private rng = new RNG(911);
   private spawnTimer = 0;
