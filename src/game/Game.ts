@@ -173,10 +173,26 @@ export class Game {
     this.onExitVehicle?.();
   }
 
+  private updateCamera(dt: number) {
+    if (this.vehicle) {
+      const v = this.vehicle;
+      this.cam.update(dt, _t.set(v.x, v.y + 1.25, v.z), { heading: v.heading, speed: v.speed, vehicleLen: v.spec.L });
+    } else {
+      this.cam.update(dt, _t.copy(this.player.pos).add(_up), {});
+    }
+    if (this.debugCam) {
+      const d = this.debugCam;
+      this.engine.camera.position.set(d[0], d[1], d[2]);
+      this.engine.camera.lookAt(d[3], d[4], d[5]);
+    }
+  }
+
   update(dt: number) {
     const input = this.input;
     input.update();
     if (this.paused) {
+      this.updateCamera(0);
+      this.vehicles.render(this.engine.camera, clamp(this.engine.env.night * 2.5 - 0.5, 0, 1));
       input.endFrame();
       return;
     }
@@ -243,18 +259,7 @@ export class Game {
     T.vehicle = this.vehicle;
     this.police.update(dt, T, this.engine.camera);
 
-    // camera
-    if (this.vehicle) {
-      const v = this.vehicle;
-      this.cam.update(dt, _t.set(v.x, v.y + 1.25, v.z), { heading: v.heading, speed: v.speed, vehicleLen: v.spec.L });
-    } else {
-      this.cam.update(dt, _t.copy(this.player.pos).add(_up), {});
-    }
-    if (this.debugCam) {
-      const d = this.debugCam;
-      this.engine.camera.position.set(d[0], d[1], d[2]);
-      this.engine.camera.lookAt(d[3], d[4], d[5]);
-    }
+    this.updateCamera(dt);
     this.player.char.update(dt);
     this.vehicles.render(this.engine.camera, clamp(night * 2.5 - 0.5, 0, 1));
     input.endFrame();

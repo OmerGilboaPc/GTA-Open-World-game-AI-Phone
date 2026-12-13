@@ -12,8 +12,8 @@ export type CharKind = 'civilian' | 'officer';
 export interface CharacterAssets {
   templates: Record<CharKind, { hi: THREE.Object3D; lo: THREE.Object3D }>;
   clips: Record<string, THREE.AnimationClip>;
-  /** the same clips restricted to the bones of each LOD skeleton */
-  lodClips: Record<CharKind, Record<string, THREE.AnimationClip>>;
+  /** the clips restricted to the bones of each kind's [hi, lo] skeleton */
+  bound: Record<CharKind, [Record<string, THREE.AnimationClip>, Record<string, THREE.AnimationClip>]>;
 }
 
 const base = import.meta.env.BASE_URL;
@@ -52,22 +52,21 @@ export async function loadCharacterAssets(onProgress?: (f: number) => void): Pro
   // civilian model uses Mixamo's FBX bone rolls. Retarget in world space.
   const civClips = anims.animations.map((c) => retargetClip(c, anims.scene, civ.scene));
   for (const c of civClips) clips[c.name] = c;
-  const lodClips = { civilian: {}, officer: {} } as CharacterAssets['lodClips'];
-  for (const [kind, lo] of [
-    ['civilian', civLo.scene],
-    ['officer', offLo.scene],
-  ] as const) {
+  const bind = (root: THREE.Object3D) => {
     const names = new Set<string>();
-    lo.traverse((o) => names.add(o.name));
-    for (const [k, c] of Object.entries(clips)) {
-      const tracks = c.tracks.filter((t) => names.has(t.name.split('.')[0]));
-      lodClips[kind][k] = new THREE.AnimationClip(c.name, c.duration, tracks);
-    }
-  }
+    root.traverse((o) => names.add(o.name));
+    const out: Record<string, THREE.AnimationClip> = {};
+    for (const [k, c] of Object.entries(clips)) out[k] = new THREE.AnimationClip(c.name, c.duration, c.tracks.filter((t) => names.has(t.name.split('.')[0])));
+    return out;
+  };
+  const bound: CharacterAssets['bound'] = {
+    civilian: [bind(civ.scene), bind(civLo.scene)],
+    officer: [bind(off.scene), bind(offLo.scene)],
+  };
   return {
     templates: { civilian: { hi: civ.scene, lo: civLo.scene }, officer: { hi: off.scene, lo: offLo.scene } },
     clips,
-    lodClips,
+    bound,
   };
 }
 
@@ -271,16 +270,17 @@ export class Character {
     this.loMixer = new THREE.AnimationMixer(this.lo);
     const names = kind === 'officer' ? { idle: 'soldier_idle', walk: 'soldier_walk', run: 'soldier_run' } : { idle: 'idle', walk: 'walk', run: 'run' };
     for (const [k, clipName] of Object.entries(names)) {
-      const clip = assets.clips[clipName] ?? assets.clips[k];
+      const [bh, bl] = assets.bound[kind];
+      const clip = bh[clipName] ?? bh[k];
       if (!clip) continue;
       this.actions[k] = this.mixer.clipAction(clip);
-      this.loActions[k] = this.loMixer.clipAction(assets.lodClips[kind][clipName] ?? clip);
+      this.loActions[k] = this.loMixer.clipAction(bl[clipName] ?? bl[k] ?? clip);
     }
     for (const extra of ['agree', 'headShake']) {
-      const clip = assets.clips[extra];
+      const clip = assets.bound[kind][0][extra];
       if (clip && kind === 'civilian') {
         this.actions[extra] = this.mixer.clipAction(clip);
-        this.loActions[extra] = this.loMixer.clipAction(assets.lodClips[kind][extra] ?? clip);
+        this.loActions[extra] = this.loMixer.clipAction(assets.bound[kind][1][extra] ?? clip);
       }
     }
     this.play('idle', 0);
