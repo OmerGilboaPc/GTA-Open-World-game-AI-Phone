@@ -142,6 +142,7 @@ export class PropBuilder {
     for (const h of anchors.hedges) this.hedge(h.x, h.z, h.w, h.d, h.h, h.rot);
     for (const d of anchors.docks) this.dock(d.x, d.z, d.rot, d.len);
     for (const p of anchors.plazas) this.plaza(p);
+    this.parkPaths(anchors);
     this.marina();
   }
 
@@ -543,6 +544,85 @@ export class PropBuilder {
     }
   }
 
+  /** Park footpaths (pavers), paved circles with fountains, benches and lamps. */
+  private parkPaths(anchors: Anchors) {
+    const y = CURB_H + 0.012;
+    const strip = (mat: string, ax: number, az: number, bx: number, bz: number, w: number, yy: number) => {
+      const dx = bx - ax,
+        dz = bz - az;
+      const L = Math.hypot(dx, dz);
+      const nx = (-dz / L) * (w / 2),
+        nz = (dx / L) * (w / 2);
+      // split long paths so each piece lands in its own chunk
+      const n = Math.max(1, Math.ceil(L / 40));
+      for (let i = 0; i < n; i++) {
+        const t0 = i / n,
+          t1 = (i + 1) / n;
+        const x0 = ax + dx * t0,
+          z0 = az + dz * t0,
+          x1 = ax + dx * t1,
+          z1 = az + dz * t1;
+        const b = this.b(mat, (x0 + x1) / 2, (z0 + z1) / 2);
+        const P: [number, number, number][] = [
+          [x0 - nx, yy, z0 - nz],
+          [x1 - nx, yy, z1 - nz],
+          [x1 + nx, yy, z1 + nz],
+          [x0 + nx, yy, z0 + nz],
+        ];
+        // keep the quad facing up whatever the direction
+        const cross = (P[1][0] - P[0][0]) * (P[3][2] - P[0][2]) - (P[1][2] - P[0][2]) * (P[3][0] - P[0][0]);
+        if (cross > 0) P.reverse();
+        b.quad(P, [0, 1, 0], P.map((q) => [q[0], -q[2]] as [number, number]));
+      }
+    };
+    for (const p of anchors.paths) {
+      // concrete edging + paver surface
+      strip('sidewalk', p.ax, p.az, p.bx, p.bz, p.w + 0.5, y);
+      strip('pavers', p.ax, p.az, p.bx, p.bz, p.w, y + 0.006);
+      // benches facing the path, lamps on alternate sides
+      const L = Math.hypot(p.bx - p.ax, p.bz - p.az);
+      const ux = (p.bx - p.ax) / L,
+        uz = (p.bz - p.az) / L;
+      const rot = Math.atan2(ux, uz);
+      let k = 0;
+      for (let t = 9; t < L - 12; t += 13, k++) {
+        const side = k % 2 === 0 ? 1 : -1;
+        const off = p.w / 2 + 1.0;
+        const x = p.ax + ux * t + -uz * off * side,
+          z = p.az + uz * t + ux * off * side;
+        if (anchors.circles.some((c) => Math.hypot(x - c.x, z - c.z) < c.r + 2)) continue;
+        if (k % 3 === 2) this.decoLamp(x, CURB_H, z);
+        else this.bench(x, CURB_H, z, rot + (side > 0 ? -Math.PI / 2 : Math.PI / 2));
+      }
+    }
+    for (const c of anchors.circles) {
+      const seg = 40;
+      for (const [mat, r, yy] of [
+        ['sidewalk', c.r + 0.3, y + 0.008],
+        ['pavers', c.r, y + 0.014],
+      ] as [string, number, number][]) {
+        const b = this.b(mat, c.x, c.z);
+        const base = b.vertexCount;
+        b.vertex(c.x, yy, c.z, 0, 1, 0, c.x, -c.z);
+        for (let i = 0; i <= seg; i++) {
+          const a = (i / seg) * Math.PI * 2;
+          const px = c.x + Math.cos(a) * r,
+            pz = c.z + Math.sin(a) * r;
+          b.vertex(px, yy, pz, 0, 1, 0, px, -pz);
+        }
+        for (let i = 0; i < seg; i++) b.idx.push(base, base + 2 + i, base + 1 + i);
+      }
+      if (c.fountain) this.fountain(c.x, CURB_H, c.z);
+      // ring of benches facing the fountain
+      for (let i = 0; i < 8; i++) {
+        const a = (i / 8) * Math.PI * 2 + Math.PI / 8;
+        const x = c.x + Math.cos(a) * (c.r - 1.2),
+          z = c.z + Math.sin(a) * (c.r - 1.2);
+        this.bench(x, CURB_H, z, Math.atan2(Math.cos(a), Math.sin(a)));
+      }
+    }
+  }
+
   /** Tiered stone fountain with a turquoise basin. */
   private fountain(x: number, y: number, z: number) {
     const R = 4.2,
@@ -672,28 +752,34 @@ export class PropBuilder {
   // Pools, AC units, hedges
   // ------------------------------------------------------------------
   private pool(x: number, y: number, z: number, w: number, d: number, rot: number) {
+    // Built on top of whatever surface is below (lawn, deck, roof), so the
+    // basin is shallow geometry with a raised coping rather than a hole.
     const t = this.b('trim', x, z);
     frame(t, x, y, z, rot);
     const hw = w / 2,
       hd = d / 2;
+    const yb = 0.1,
+      yc = 0.26;
     // coping
     t.setColor(c3(0xf1efe8));
-    t.box(0, 0, -hd - 0.25, w + 1.0, 0.06, 0.5);
-    t.box(0, 0, hd + 0.25, w + 1.0, 0.06, 0.5);
-    t.box(-hw - 0.25, 0, 0, 0.5, 0.06, d);
-    t.box(hw + 0.25, 0, 0, 0.5, 0.06, d);
-    // tiled basin (inward facing walls) + floor
-    t.setColor(c3(0x9fd8e0));
-    t.wall(-hw, -hd, -hw, hd, -1.4, 0.02);
-    t.wall(-hw, hd, hw, hd, -1.4, 0.02);
-    t.wall(hw, hd, hw, -hd, -1.4, 0.02);
-    t.wall(hw, -hd, -hw, -hd, -1.4, 0.02);
-    t.hrect(-hw, -hd, hw, hd, -1.4, true);
+    t.box(0, yb - 0.08, -hd - 0.25, w + 1.0, yc - yb + 0.08, 0.5);
+    t.box(0, yb - 0.08, hd + 0.25, w + 1.0, yc - yb + 0.08, 0.5);
+    t.box(-hw - 0.25, yb - 0.08, 0, 0.5, yc - yb + 0.08, d);
+    t.box(hw + 0.25, yb - 0.08, 0, 0.5, yc - yb + 0.08, d);
+    // tiled basin: inward-facing walls + floor with a darker lane line
+    t.setColor(c3(0x8fd0da));
+    t.wall(-hw, -hd, -hw, hd, yb, yc);
+    t.wall(-hw, hd, hw, hd, yb, yc);
+    t.wall(hw, hd, hw, -hd, yb, yc);
+    t.wall(hw, -hd, -hw, -hd, yb, yc);
+    t.hrect(-hw, -hd, hw, hd, yb, true);
+    t.setColor(c3(0x1d5f86));
+    t.hrect(-hw + 0.8, -0.12, hw - 0.8, 0.12, yb + 0.004, true);
     t.setMatrix(null);
     const wt = this.b('water', x, z);
     frame(wt, x, y, z, rot);
     wt.setColor([1, 1, 1]);
-    wt.hrect(-hw, -hd, hw, hd, -0.12, true);
+    wt.hrect(-hw, -hd, hw, hd, yc - 0.05, true);
     wt.setMatrix(null);
     // loungers along one side
     for (let lx = -hw + 0.8; lx < hw - 0.5; lx += 1.6) {

@@ -528,12 +528,22 @@ export class Vegetation {
       }
     }
     // parks: groves of trees and palms
+    const onPath = (x: number, z: number) => {
+      for (const p of anchors.paths) {
+        const dx = p.bx - p.ax,
+          dz = p.bz - p.az;
+        const t = Math.max(0, Math.min(1, ((x - p.ax) * dx + (z - p.az) * dz) / (dx * dx + dz * dz)));
+        if (Math.hypot(x - p.ax - dx * t, z - p.az - dz * t) < p.w / 2 + 2.2) return true;
+      }
+      return anchors.circles.some((c) => Math.hypot(x - c.x, z - c.z) < c.r + 2.5);
+    };
     for (const pk of parks) {
       const area = (pk.x1 - pk.x0) * (pk.z1 - pk.z0);
       const n = Math.floor(area / 260);
       for (let i = 0; i < n; i++) {
         const x = rng.range(pk.x0 + 3, pk.x1 - 3),
           z = rng.range(pk.z0 + 3, pk.z1 - 3);
+        if (onPath(x, z)) continue;
         list.push({ x, z, kind: rng.chance(0.55) ? 'tree' : rng.pick(['coconut', 'royal', 'date'] as Kind[]), h: rng.range(7, 13) });
       }
     }

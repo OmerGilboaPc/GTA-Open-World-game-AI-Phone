@@ -117,15 +117,19 @@ void surface(vec2 uv, out vec3 albedo, out float height, out float rough, out fl
   // St. Augustine lawn seen from above: dense broad blades with clumping
   float clumps = sbFbmP(uv * 6.0, vec2(6.0), 5);
   vec3 v = sbVoronoiP(uv * 140.0, vec2(140.0), 1.0);
-  float blade = sbVNoiseP(vec2(uv.x * 900.0, uv.y * 260.0) + v.z * 10.0, vec2(900.0, 260.0));
-  float blade2 = sbVNoiseP(vec2(uv.x * 260.0, uv.y * 900.0) + 7.0, vec2(260.0, 900.0));
+  // blade noise kept under the bake resolution (higher frequencies alias into
+  // a visible chevron moire at distance)
+  float blade = sbVNoiseP(vec2(uv.x * 320.0, uv.y * 110.0) + v.z * 10.0, vec2(320.0, 110.0));
+  float blade2 = sbVNoiseP(vec2(uv.x * 110.0, uv.y * 320.0) + 7.0, vec2(110.0, 320.0));
   float b = max(blade, blade2);
   vec3 dark = vec3(0.045, 0.09, 0.025);
   vec3 lite = vec3(0.16, 0.26, 0.06);
   vec3 dry = vec3(0.32, 0.3, 0.14);
   vec3 c = mix(dark, lite, b * 0.8 + 0.2 * v.z);
-  c = mix(c, dry, smoothstep(0.62, 0.85, clumps) * 0.55);
-  c *= 0.85 + 0.3 * clumps;
+  // dry patches come from world-space noise in the material (a baked patch
+  // repeats every tile and reads as a pattern)
+  c = mix(c, dry, smoothstep(0.7, 0.95, clumps) * 0.15);
+  c *= 0.9 + 0.2 * clumps;
   albedo = c;
   height = b * 0.8 + clumps * 0.3;
   rough = 0.85;
@@ -303,7 +307,50 @@ export function buildMaterials(tf: TextureFactory, size: number): MaterialLib {
   const sidewalk = patchMaterial(tf.standard(tx.sidewalk), { wet: 'ground' });
   const pavers = patchMaterial(tf.standard(tx.pavers), { wet: 'ground' });
   const concrete = patchMaterial(tf.standard(tx.concrete, { vertexColors: true }), { wet: 'surface' });
-  const grass = patchMaterial(tf.standard(tx.grass), { wet: 'surface' });
+  // lawn: a second rotated/scaled sample blended by world noise hides the
+  // 3.5 m tile repeat; macro patches of dry and lush turf add large-scale variation
+  const grass = patchMaterial(tf.standard(tx.grass), {
+    wet: 'surface',
+    key: 'lawn',
+    custom: (s) => {
+      s.fragmentShader = s.fragmentShader
+        .replace(
+          '#include <common>',
+          `#include <common>
+          float sbLawnN(vec2 p) {
+            vec2 i = floor(p), f = fract(p);
+            f = f * f * (3.0 - 2.0 * f);
+            float a = fract(sin(dot(i, vec2(127.1, 311.7))) * 43758.5453);
+            float b = fract(sin(dot(i + vec2(1.0, 0.0), vec2(127.1, 311.7))) * 43758.5453);
+            float c = fract(sin(dot(i + vec2(0.0, 1.0), vec2(127.1, 311.7))) * 43758.5453);
+            float d = fract(sin(dot(i + vec2(1.0, 1.0), vec2(127.1, 311.7))) * 43758.5453);
+            return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+          }`,
+        )
+        .replace(
+          '#include <map_fragment>',
+          `#include <map_fragment>
+          {
+            vec2 wp = vFogWorldPos.xz;
+            vec2 ruv = mat2(0.8, -0.6, 0.6, 0.8) * vMapUv * 0.47 + vec2(0.31, 0.77);
+            vec3 t2 = texture2D(map, ruv).rgb * diffuse;
+            float m = 0.25 + 0.5 * smoothstep(0.25, 0.75, sbLawnN(wp * 0.11));
+            diffuseColor.rgb = mix(diffuseColor.rgb, t2, m);
+            float macro = sbLawnN(wp * 0.031) * 0.4 + sbLawnN(wp * 0.12 + 3.7) * 0.35 + sbLawnN(wp * 0.37 + 1.3) * 0.25;
+            macro = smoothstep(0.15, 0.85, macro);
+            float dry = smoothstep(0.5, 0.82, sbLawnN(wp * 0.024 + 9.1)) * (0.6 + 0.4 * sbLawnN(wp * 0.2));
+            diffuseColor.rgb *= vec3(0.86, 0.9, 0.92) * (0.6 + 0.65 * macro);
+            diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.45, 1.2, 0.55), dry * 0.6);
+          }`,
+        )
+        .replace(
+          '#include <normal_fragment_maps>',
+          `#include <normal_fragment_maps>
+          // the clump normals repeat every tile: fade them out with distance
+          normal = normalize(mix(normal, nonPerturbedNormal, smoothstep(12.0, 45.0, length(vViewPosition))));`,
+        );
+    },
+  });
   const trim = patchMaterial(tf.standard(tx.stucco, { vertexColors: true }), { wet: 'surface' });
   const roof = patchMaterial(tf.standard(tx.roof, { vertexColors: true }), { wet: 'surface' });
   const terracotta = patchMaterial(tf.standard(tx.terracotta, { vertexColors: true }), { wet: 'surface' });

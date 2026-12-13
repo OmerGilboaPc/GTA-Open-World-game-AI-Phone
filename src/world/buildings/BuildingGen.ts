@@ -212,12 +212,64 @@ export function generateBuildings(plan: CityPlan, chunks: ChunkSet, col: Collisi
             else apartment(ctx, lot);
           }
         }
+        // shared back gardens between the rows: resident parking at one end,
+        // a pool deck, shade trees, palms and hedged property lines
+        const gr = new RNG(b.id * 7919 + 13);
+        const gz0 = I.z0 + d + 1.5,
+          gz1 = I.z1 - d - 1.5;
+        if (gz1 - gz0 > 9) {
+          const gcz = (gz0 + gz1) / 2,
+            gd = gz1 - gz0;
+          let gx0 = I.x0 + 2,
+            gx1 = I.x1 - 2;
+          const nMod = gr.chance(0.65) ? gr.int(1, 2) : 0;
+          if (nMod > 0) {
+            const pw = nMod * 17 + 2;
+            const west = gr.chance(0.5);
+            const px = west ? gx0 + pw / 2 : gx1 - pw / 2;
+            parking.push({ x: px, z: gcz, w: pw, d: gd, rot: 0 });
+            if (west) gx0 += pw + 1.5;
+            else gx1 -= pw + 1.5;
+            ctx.anchors.hedges.push({ x: west ? gx0 - 0.9 : gx1 + 0.9, z: gcz, w: 0.9, d: gd - 3, h: 1.3, rot: 0 });
+          }
+          // property hedges along the backs of the buildings
+          for (const hz of [gz0 + 0.6, gz1 - 0.6]) ctx.anchors.hedges.push({ x: (gx0 + gx1) / 2, z: hz, w: gx1 - gx0 - 2, d: 0.8, h: 1.5, rot: 0 });
+          const poolW = gr.range(9, 14),
+            poolD = Math.min(5, gd - 9);
+          const poolX = gr.range(gx0 + poolW / 2 + 4, Math.max(gx0 + poolW / 2 + 4, gx1 - poolW / 2 - 4));
+          const poolZ = gcz + 1.2;
+          if (gx1 - gx0 > poolW + 8 && poolD >= 3) {
+            ctx.anchors.pools.push({ x: poolX, z: poolZ, w: poolW, d: poolD, rot: 0 });
+            ctx.anchors.palms.push({ x: poolX - poolW / 2 - 2.2, z: poolZ + 1, kind: 0, h: gr.range(8, 11) });
+            ctx.anchors.palms.push({ x: poolX + poolW / 2 + 2.2, z: poolZ - 1.5, kind: 0, h: gr.range(9, 12) });
+          }
+          for (let x = gx0 + 3; x < gx1 - 2; x += gr.range(7, 11)) {
+            if (Math.abs(x - poolX) < poolW / 2 + 4) continue;
+            const z = gr.chance(0.5) ? gz0 + gr.range(3, 5) : gz1 - gr.range(3, 5);
+            if (gr.chance(0.75)) ctx.anchors.trees.push({ x, z, s: gr.range(0.75, 1.15) });
+            else ctx.anchors.palms.push({ x, z, kind: gr.chance(0.5) ? 2 : 0, h: gr.range(6, 10) });
+          }
+        }
         break;
       }
       case 'park': {
         parks.push(I);
         const lot = new Lot((I.x0 + I.x1) / 2, y, I.z1 - 4, 0, 1, 16, 10);
         pavilion(ctx, lot);
+        // diagonal footpaths meeting at a fountain circle, plus a spur to the pavilion
+        const pcx = (I.x0 + I.x1) / 2,
+          pcz = (I.z0 + I.z1) / 2 - 4;
+        const w = 3.2;
+        for (const [ax, az] of [
+          [I.x0 + 0.5, I.z0 + 0.5],
+          [I.x1 - 0.5, I.z0 + 0.5],
+          [I.x0 + 0.5, I.z1 - 0.5],
+          [I.x1 - 0.5, I.z1 - 0.5],
+        ])
+          ctx.anchors.paths.push({ ax, az, bx: pcx, bz: pcz, w });
+        ctx.anchors.paths.push({ ax: pcx, az: pcz, bx: pcx, bz: I.z1 - 13, w });
+        ctx.anchors.paths.push({ ax: I.x0 + 0.5, az: pcz, bx: I.x1 - 0.5, bz: pcz, w: 2.4 });
+        ctx.anchors.circles.push({ x: pcx, z: pcz, r: 10, fountain: true });
         break;
       }
       case 'houses': {

@@ -39,10 +39,13 @@ export interface Anchors {
   loungers: { x: number; z: number; rot: number; y: number }[];
   /** pedestrian plazas: paving bands, fountain, planters (palms are separate anchors) */
   plazas: { x0: number; z0: number; x1: number; z1: number; fx: number; fz: number; planters: [number, number, number, number][] }[];
+  /** park footpaths (straight segments) and paved circles; vegetation keeps clear of them */
+  paths: { ax: number; az: number; bx: number; bz: number; w: number }[];
+  circles: { x: number; z: number; r: number; fountain: boolean }[];
 }
 
 export function newAnchors(): Anchors {
-  return { palms: [], cafes: [], pools: [], docks: [], entrances: [], acUnits: [], lights: [], hedges: [], trees: [], loungers: [], plazas: [] };
+  return { palms: [], cafes: [], pools: [], docks: [], entrances: [], acUnits: [], lights: [], hedges: [], trees: [], loungers: [], plazas: [], paths: [], circles: [] };
 }
 
 export interface Ctx {
