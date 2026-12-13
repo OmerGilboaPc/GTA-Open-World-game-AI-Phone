@@ -30,15 +30,30 @@ export function buildHeightmap(): THREE.DataTexture {
 }
 
 const CAUSTICS = /* glsl */ `
+// caustics: two drifting cellular layers; light gathers along cell borders
+vec2 sbCH(vec2 p) {
+  p = vec2(dot(p, vec2(127.1, 311.7)), dot(p, vec2(269.5, 183.3)));
+  return fract(sin(p) * 43758.5453);
+}
+float sbCVor(vec2 p, float t) {
+  vec2 i = floor(p), f = fract(p);
+  float d1 = 8.0, d2 = 8.0;
+  for (int y = -1; y <= 1; y++)
+    for (int x = -1; x <= 1; x++) {
+      vec2 g = vec2(float(x), float(y));
+      vec2 o = 0.5 + 0.42 * sin(t + 6.2831 * sbCH(i + g));
+      vec2 r = g + o - f;
+      float d = dot(r, r);
+      if (d < d1) { d2 = d1; d1 = d; } else if (d < d2) { d2 = d; }
+    }
+  return sqrt(d2) - sqrt(d1);
+}
 float sbCaustic(vec2 p, float t) {
-  vec2 q = p * 0.55;
-  float c = 0.0;
-  for (int i = 0; i < 3; i++) {
-    q += vec2(sin(q.y * 1.7 + t * 0.8 + float(i)), cos(q.x * 1.4 - t * 0.65 + float(i) * 1.3)) * 0.55;
-    c += abs(sin(q.x * 1.1 + q.y * 0.9));
-  }
-  c /= 3.0;
-  return pow(clamp(1.0 - c, 0.0, 1.0), 5.0) * 3.0;
+  vec2 w = vec2(sin(p.y * 0.31 + t * 0.4), cos(p.x * 0.27 - t * 0.35)) * 0.6;
+  float a = sbCVor(p * 0.62 + w, t * 0.9);
+  float b = sbCVor(p * 1.07 - w * 0.7 + 3.1, t * 1.1 + 2.0);
+  float c = pow(1.0 - smoothstep(0.0, 0.32, a), 3.0) + 0.6 * pow(1.0 - smoothstep(0.0, 0.26, b), 3.0);
+  return c * 1.5;
 }
 `;
 
@@ -67,9 +82,9 @@ export function buildTerrain(mats: MaterialLib): THREE.Group {
           float sbDepth = ${SEA_LEVEL.toFixed(2)} - sbH;
           vec3 sbUnder = vec3(0.0);
           if (sbDepth > 0.0) {
-            diffuseColor.rgb *= mix(vec3(1.0), vec3(0.55, 0.85, 0.8), clamp(sbDepth * 0.25, 0.0, 1.0));
+            diffuseColor.rgb *= mix(vec3(1.0), vec3(0.5, 0.82, 0.78), clamp(sbDepth * 0.3, 0.0, 1.0)) * exp(-sbDepth * 0.22);
             float sbC = sbCaustic(vFogWorldPos.xz, uTime);
-            sbUnder = uSunColorT * sbC * 0.35 * exp(-sbDepth * 0.35) * smoothstep(0.0, 0.3, sbDepth);
+            sbUnder = uSunColorT * sbC * 0.26 * exp(-sbDepth * 0.35) * smoothstep(0.0, 0.3, sbDepth);
           }
           `,
         )

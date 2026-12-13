@@ -41,9 +41,14 @@ vec3 sbOcean(vec2 p, float t, float scale, out vec3 nrm) {
   nrm = normalize(nrm);
   return disp;
 }
+float sbGroups(vec2 p, float t) {
+  // slow interference pattern: sets of larger waves roll in with calmer gaps
+  float a = sin(dot(p, vec2(0.0061, 0.0023)) + t * 0.11) * sin(dot(p, vec2(-0.0027, 0.0083)) - t * 0.07);
+  return 0.62 + 0.38 * a + 0.2 * sin(dot(p, vec2(0.0019, -0.0041)) + 1.7);
+}
 float sbWaveScale(vec2 p, float depth) {
   float bay = smoothstep(60.0, 220.0, p.x) * 0.85 + 0.15;
-  return bay * smoothstep(0.1, 5.0, depth) * uWaveScale;
+  return bay * smoothstep(0.1, 5.0, depth) * uWaveScale * sbGroups(p, uTime);
 }
 `;
 
@@ -139,6 +144,15 @@ export class Ocean {
           .replace('#include <begin_vertex>', 'vec3 transformed = position + sbDisp;');
         s.fragmentShader = s.fragmentShader
           .replace(
+            '#include <envmap_physical_pars_fragment>',
+            THREE.ShaderChunk.envmap_physical_pars_fragment.replace(
+              'reflectVec = transformDirectionByInverseViewMatrix( reflectVec, viewMatrix );',
+              `reflectVec = transformDirectionByInverseViewMatrix( reflectVec, viewMatrix );
+               reflectVec.y = abs(reflectVec.y) * 0.92 + 0.03;
+               reflectVec = normalize(reflectVec);`,
+            ),
+          )
+          .replace(
             '#include <common>',
             `#include <common>
              uniform sampler2D uHeight;
@@ -163,35 +177,48 @@ export class Ocean {
              float sbDist = length(sbW - cameraPosition);
              vec3 sbV = normalize(cameraPosition - sbW);
              // detail normals (world space)
-             vec2 uv1 = sbW.xz * 0.045 + vec2(uTime * 0.012, uTime * 0.004);
-             vec2 uv2 = sbW.xz * 0.11 + vec2(-uTime * 0.018, uTime * 0.013);
-             vec2 uv3 = sbW.xz * 0.37 + vec2(uTime * 0.03, -uTime * 0.021);
+             // three octaves at unrelated scales and rotations so no tile repeats,
+             // with a large-scale breeze mask varying the chop
+             vec2 uv1 = sbW.xz * 0.031 + vec2(uTime * 0.010, uTime * 0.004);
+             vec2 uv2 = mat2(0.80, -0.60, 0.60, 0.80) * sbW.xz * 0.093 + vec2(-uTime * 0.017, uTime * 0.012);
+             vec2 uv3 = mat2(0.28, 0.96, -0.96, 0.28) * sbW.xz * 0.29 + vec2(uTime * 0.028, -uTime * 0.02);
              vec3 n1 = texture2D(uWaveNormals, uv1).xzy * 2.0 - 1.0;
              vec3 n2 = texture2D(uWaveNormals, uv2).xzy * 2.0 - 1.0;
              vec3 n3 = texture2D(uWaveNormals, uv3).xzy * 2.0 - 1.0;
+             n2.xz = mat2(0.80, 0.60, -0.60, 0.80) * n2.xz;
+             n3.xz = mat2(0.28, -0.96, 0.96, 0.28) * n3.xz;
+             float breeze = texture2D(uFoamTex, sbW.xz * 0.0023 + vec2(uTime * 0.0015, 0.0)).g;
+             breeze = 0.55 + 0.9 * smoothstep(0.25, 0.75, breeze);
              float detailFade = 1.0 - smoothstep(60.0, 900.0, sbDist);
-             vec2 sbSlope = (n1.xz * 0.9 + n2.xz * 0.6 + n3.xz * 0.35 * detailFade) * mix(0.35, 1.0, detailFade);
+             vec2 sbSlope = (n1.xz * 0.8 + n2.xz * 0.6 + n3.xz * 0.35 * detailFade) * mix(0.35, 1.0, detailFade) * breeze;
              sbSlope *= 1.0 + uRain * 0.6;
              // absorption colour by depth (Miami turquoise shallows -> navy deep)
-             float dk = 1.0 - exp(-max(sbDepth, 0.0) * 0.32);
-             vec3 shallow = vec3(0.06, 0.62, 0.58);
-             vec3 mid = vec3(0.015, 0.28, 0.36);
-             vec3 deep = vec3(0.004, 0.05, 0.1);
-             vec3 waterCol = mix(shallow, mid, smoothstep(0.0, 0.6, dk));
-             waterCol = mix(waterCol, deep, smoothstep(0.55, 1.0, dk));
+             // water scatters little light: bright turquoise only where white
+             // sand shows through the shallows, deep green-blue beyond
+             float dk = 1.0 - exp(-max(sbDepth, 0.0) * 0.2);
+             vec3 shallow = vec3(0.05, 0.42, 0.40);
+             vec3 mid = vec3(0.012, 0.15, 0.19);
+             vec3 deep = vec3(0.004, 0.035, 0.075);
+             vec3 waterCol = mix(shallow, mid, smoothstep(0.05, 0.55, dk));
+             waterCol = mix(waterCol, deep, smoothstep(0.45, 0.97, dk));
              waterCol *= mix(1.0, 0.55, uRain);
              // foam: shoreline bands + crests + sandbar breakers
              vec4 ft = texture2D(uFoamTex, sbW.xz * 0.06 + vec2(uTime * 0.01, 0.0));
              vec4 ft2 = texture2D(uFoamTex, sbW.xz * 0.15 - vec2(0.0, uTime * 0.015));
              float shoreBand = sin(sbDepth * 5.5 - uTime * 1.7 + ft.g * 3.0);
-             float shore = smoothstep(1.2, 0.05, sbDepth) * (0.45 + 0.55 * smoothstep(0.2, 0.9, shoreBand));
-             shore += smoothstep(0.25, 0.0, sbDepth) * 0.6;
-             float crest = smoothstep(0.18, 0.42, vWaveH) * 0.45 * smoothstep(3.0, 9.0, sbDepth) * smoothstep(120.0, 220.0, sbW.x);
+             // swash edge, thin foam lines rolling in, and breakers over the sandbar
+             float swash = smoothstep(0.3, 0.0, sbDepth);
+             float lines = smoothstep(0.6, 0.97, shoreBand) * smoothstep(1.0, 0.12, sbDepth);
+             float bar = smoothstep(0.08, 0.32, vWaveH) * smoothstep(2.3, 1.3, sbDepth) * smoothstep(0.5, 1.0, sbDepth);
+             float shore = swash * 0.85 + lines * 0.75 + bar * 0.7;
+             // whitecaps: only on the tallest crests, in scattered patches
+             float capMask = smoothstep(0.58, 0.8, texture2D(uFoamTex, sbW.xz * 0.0085 + vec2(-uTime * 0.004, uTime * 0.002)).g);
+             float crest = smoothstep(0.26, 0.5, vWaveH) * 0.55 * capMask * smoothstep(3.0, 9.0, sbDepth) * smoothstep(120.0, 220.0, sbW.x);
              float foam = clamp((shore + crest) * (ft.r * 0.8 + ft2.r * 0.5) * 1.3, 0.0, 1.0);
              foam *= smoothstep(-0.05, 0.05, sbDepth);
              // opacity: deeper water is opaque, shallows show the sand
              float fres = pow(1.0 - max(dot(sbV, vec3(0.0, 1.0, 0.0)), 0.0), 5.0);
-             float alpha = clamp(1.0 - exp(-max(sbDepth, 0.0) * 1.4) + fres * 0.5, 0.0, 1.0);
+             float alpha = clamp(1.0 - exp(-max(sbDepth, 0.0) * 0.85) + fres * 0.5, 0.0, 1.0);
              alpha = max(alpha, foam);
              alpha *= smoothstep(-0.08, 0.06, sbDepth + vWaveH * 0.5);
              diffuseColor.rgb = mix(waterCol, vec3(0.92, 0.95, 0.96), foam);
@@ -275,7 +302,9 @@ export function oceanHeight(x: number, z: number, t: number, depth: number, scal
     [-1.0, -0.08, 7.3, 0.05],
   ];
   const bay = Math.min(Math.max((x - 60) / 160, 0), 1) * 0.85 + 0.15;
-  const s = bay * Math.min(Math.max((depth - 0.1) / 4.9, 0), 1) * scale;
+  const groups =
+    0.62 + 0.38 * Math.sin(x * 0.0061 + z * 0.0023 + t * 0.11) * Math.sin(-x * 0.0027 + z * 0.0083 - t * 0.07) + 0.2 * Math.sin(x * 0.0019 - z * 0.0041 + 1.7);
+  const s = bay * Math.min(Math.max((depth - 0.1) / 4.9, 0), 1) * scale * groups;
   let y = 0;
   for (const [dx, dz, wl, a] of waves) {
     const l = Math.hypot(dx, dz);

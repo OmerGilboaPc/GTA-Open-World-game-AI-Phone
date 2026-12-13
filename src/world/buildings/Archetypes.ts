@@ -28,7 +28,8 @@ const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
 function baseFacade(ctx: Ctx, over: Partial<Facade> = {}): Facade {
   return {
     style: STYLE.PUNCHED,
-    seed: ctx.rng.next(),
+    // quantised to cell centres so the shader can recover it exactly
+    seed: (Math.floor(ctx.rng.next() * 4096) + 0.5) / 4096,
     floorH: 3.2,
     bayW: 3,
     winW: 1.4,
@@ -264,7 +265,7 @@ export function decoHotel(ctx: Ctx, lot: Lot, nameIdx: number) {
   const tY = 0.18;
   pv.box(0, 0, z0 / 2, W - 0.6, tY, z0);
   const fab = lot.b(ctx, 'fabric');
-  const awnC = r.chance(0.5) ? accent : col(r.pick([0xffffff, 0x222831, 0x8a1c2b, 0x1b4965, 0x2b9348]));
+  const awnC = r.chance(0.5) ? accent : col(r.pick([0xffffff, 0x3d566e, 0x8a1c2b, 0x1b4965, 0x2b9348]));
   fab.setColor(awnC);
   const aw0 = gH - 0.75,
     aw1 = gH - 1.25;

@@ -123,6 +123,215 @@ vec3 fInterior(vec2 p, vec3 rd, vec2 room, float depth, float seed, float lit, f
   return col;
 }
 
+
+// ---------------------------------------------------------------------------
+// Storefront interiors: one continuous room per shop unit, seen through the
+// glass. Five kinds (fashion, cafe, market, gallery, bar) with a lit ceiling,
+// furnished back wall, a mid-depth layer (racks / counter / shelving) and a
+// front display layer (mannequins / tables / posters).
+// p: point on the glass in shop space (x along unit, y up); rd: view ray in
+// wall space (z into the building).
+vec3 fShopCol(float h) {
+  if (h < 0.2) return vec3(0.75, 0.12, 0.14);
+  if (h < 0.35) return vec3(0.1, 0.2, 0.45);
+  if (h < 0.5) return vec3(0.85, 0.82, 0.76);
+  if (h < 0.62) return vec3(0.1, 0.1, 0.11);
+  if (h < 0.74) return vec3(0.9, 0.55, 0.2);
+  if (h < 0.86) return vec3(0.25, 0.5, 0.35);
+  return vec3(0.8, 0.45, 0.6);
+}
+// pixel footprint (metres) at the glass and camera distance; set per fragment
+float fPix = 0.01;
+float fCamD = 10.0;
+// 1 while a pattern of period P is resolved, fading to 0 (use its average)
+float fDet(float P, float fp) { return smoothstep(0.6 * P, 0.2 * P, fp); }
+
+// returns rgb radiance
+vec3 fShop(vec2 p, vec3 rd, float W, float H, float kind, float s, float lightsOn) {
+  float D = 6.5;
+  float ceilH = H - 0.2;
+  float rx = rd.x >= 0.0 ? max(rd.x, 1e-4) : min(rd.x, -1e-4);
+  float ry = rd.y >= 0.0 ? max(rd.y, 1e-4) : min(rd.y, -1e-4);
+  float rz = max(rd.z, 1e-3);
+  float tx = (rx > 0.0 ? (W - p.x) : -p.x) / rx;
+  float ty = (ry > 0.0 ? (ceilH - p.y) : -p.y) / ry;
+  float tz = D / rz;
+  float t = max(min(min(tx, ty), tz), 0.0);
+  vec3 h = vec3(p, 0.0) + rd * t;
+  float grow = (fCamD + t) / max(fCamD, 0.5);
+
+  vec3 lightC = kind < 1.0 ? vec3(1.0, 0.9, 0.78) : kind < 2.0 ? vec3(1.0, 0.72, 0.45) : kind < 3.0 ? vec3(0.92, 0.97, 1.0) : kind < 4.0 ? vec3(1.0, 0.95, 0.88) : vec3(0.9, 0.5, 0.55);
+  float level = kind < 1.0 ? 1.0 : kind < 2.0 ? 0.75 : kind < 3.0 ? 1.25 : kind < 4.0 ? 1.1 : 0.45;
+  vec3 wallC = kind < 1.0 ? vec3(0.82, 0.8, 0.76) : kind < 2.0 ? vec3(0.42, 0.3, 0.22) : kind < 3.0 ? vec3(0.88, 0.89, 0.9) : kind < 4.0 ? vec3(0.92, 0.91, 0.9) : vec3(0.12, 0.1, 0.12);
+  vec3 c;
+  vec3 e = vec3(0.0);
+  float shade = 1.0;
+  if (t == ty && ry < 0.0) {
+    // floor
+    float fp = fPix * grow / max(abs(ry), 0.06);
+    vec2 f = h.xz;
+    if (kind < 1.0 || kind > 3.0) {
+      vec3 pc = mix(vec3(0.45, 0.3, 0.2), vec3(0.32, 0.2, 0.13), step(0.5, fract(f.x * 5.0 + floor(f.y * 0.8) * 0.37)));
+      c = mix(vec3(0.385, 0.25, 0.165), pc, fDet(0.2, fp));
+    } else if (kind < 2.0) {
+      vec3 pc = mix(vec3(0.75, 0.73, 0.7), vec3(0.15), mod(floor(f.x * 3.3) + floor(f.y * 3.3), 2.0));
+      c = mix(vec3(0.45, 0.44, 0.42), pc, fDet(0.6, fp));
+    } else c = vec3(0.6, 0.6, 0.58);
+    shade = 0.8 - 0.25 * smoothstep(0.0, D, h.z);
+  } else if (t == ty) {
+    // ceiling with a grid of downlights
+    float fp = fPix * grow / max(abs(ry), 0.06);
+    c = kind > 3.5 ? vec3(0.08) : vec3(0.75);
+    vec2 g = vec2((fract(h.x / 1.6) - 0.5) * 1.6, (fract(h.z / 1.4) - 0.5) * 1.4);
+    float r = 0.075, rr = r + fp;
+    float spot = smoothstep(rr, rr * 0.5, length(g)) * (r * r) / (rr * rr);
+    float avgSpot = 3.14 * r * r / (1.6 * 1.4);
+    e += lightC * 4.0 * mix(avgSpot, spot, fDet(1.4, fp));
+    shade = 0.55;
+  } else if (t == tz) {
+    float fp = fPix * grow / rz;
+    c = wallC;
+    vec2 b = h.xy;
+    if (kind < 1.0) {
+      // fashion: rail of hanging clothes, shelf of folded items
+      float item = fHash(vec2(floor(b.x / 0.11), s));
+      float hang = step(1.0, b.y) * step(b.y, 1.75 - 0.25 * step(0.6, item));
+      vec3 pc = mix(c, fShopCol(item) * 0.8, step(0.08, fract(b.x / 0.11)));
+      c = mix(c, mix(vec3(0.42, 0.33, 0.33), pc, fDet(0.11, fp)), hang);
+      float shelf = step(2.05, b.y) * step(b.y, 2.4);
+      vec3 sc = fShopCol(fHash(vec2(floor(b.x / 0.35), s + 4.0))) * 0.7;
+      c = mix(c, mix(vec3(0.38, 0.3, 0.3), sc, fDet(0.35, fp)), shelf);
+    } else if (kind < 2.0) {
+      // cafe: wood panelling, bottles on lit shelves, chalk menu board
+      c = mix(c, vec3(0.2, 0.12, 0.08), step(b.y, 1.0));
+      float shelves = step(1.25, b.y) * step(b.y, 1.95);
+      float bottle = step(0.35, fract(b.x / 0.13)) * step(fract(b.y / 0.35), 0.75);
+      vec3 bc = mix(c, fShopCol(fHash(vec2(floor(b.x / 0.13), floor(b.y / 0.35)))) * 0.6, bottle);
+      c = mix(c, mix(vec3(0.3, 0.22, 0.17), bc, fDet(0.13, fp)), shelves);
+      e += lightC * 0.6 * shelves * step(0.95, fract(b.y / 0.35)) * fDet(0.35, fp) + lightC * 0.03 * shelves;
+      float board = step(abs(b.x - W * 0.5), 1.3) * step(2.1, b.y) * step(b.y, ceilH - 0.15);
+      float txt = step(0.6, fHash(floor(vec2(b.x * 9.0, b.y * 6.0)))) * step(0.3, fract(b.y * 6.0));
+      c = mix(c, vec3(0.05, 0.06, 0.05) + vec3(0.5) * mix(0.12, txt, fDet(0.17, fp)), board);
+    } else if (kind < 3.0) {
+      // market / pharmacy: full-height shelving with colourful packs
+      float row = floor(b.y / 0.42);
+      float w2 = 0.12 + 0.1 * fHash(vec2(row, s));
+      float pack = fHash(vec2(floor(b.x / w2), row + s * 7.0));
+      float inPack = step(0.06, fract(b.y / 0.42)) * step(b.y, 2.3) * step(0.2, b.y);
+      vec3 pc = fShopCol(pack);
+      c = mix(c * 0.6, mix(vec3(0.5, 0.4, 0.38), pc, fDet(w2, fp)), inPack * 0.85);
+    } else if (kind < 4.0) {
+      // gallery: framed pieces lit by spots
+      float fx = fract(b.x / 2.2), fi = floor(b.x / 2.2);
+      float art = step(0.2, fx) * step(fx, 0.8) * step(1.0, b.y) * step(b.y, 1.8 + 0.5 * fHash(vec2(fi, s)));
+      vec3 ac = mix(fShopCol(fHash(vec2(fi, s + 1.0))), fShopCol(fHash(vec2(fi + 9.0, s))), step(0.5, fract(b.y * 1.3 + fx)));
+      c = mix(c, ac, art);
+      e += lightC * 0.5 * smoothstep(1.0, 0.0, length(vec2(fx - 0.5, (b.y - 1.6) * 0.5)) * 2.0) * c;
+    } else {
+      // bar: backlit bottles and a neon strip
+      float shelves = step(1.2, b.y) * step(b.y, 2.2);
+      float bottle = step(0.4, fract(b.x / 0.12)) * step(fract(b.y / 0.5), 0.7);
+      vec3 bc = fShopCol(fHash(vec2(floor(b.x / 0.12), floor(b.y / 0.5))));
+      vec3 be = bc * bottle * 0.9 + vec3(1.0, 0.75, 0.5) * (1.0 - bottle) * 0.25;
+      e += shelves * mix(vec3(0.38, 0.3, 0.28), be, fDet(0.12, fp));
+      float nw = 0.04 + fp;
+      float neon = smoothstep(nw, 0.0, abs(b.y - 2.45)) * 0.04 / nw;
+      e += (fHash(vec2(s, 3.0)) > 0.5 ? vec3(1.0, 0.1, 0.5) : vec3(0.1, 0.8, 1.0)) * neon * 3.0;
+    }
+    shade = 0.8;
+  } else {
+    c = wallC * 0.9;
+    shade = 0.6;
+  }
+  float edge = min(min(h.x, W - h.x), min(h.y, ceilH - h.y));
+  shade *= 0.7 + 0.3 * smoothstep(0.0, 0.8, edge);
+
+  // mid layer: racks / counter / gondolas
+  float zm = kind < 1.0 ? 2.6 : kind < 2.0 ? 3.4 : kind < 3.0 ? 2.4 : kind < 4.0 ? 3.0 : 2.8;
+  float tm = zm / rz;
+  if (tm < t) {
+    vec2 m = p + rd.xy * tm;
+    float fp = fPix * (fCamD + tm) / max(fCamD, 0.5) / rz;
+    float a = 0.0;
+    vec3 mc = vec3(0.0);
+    if (kind < 1.0) {
+      float cx = fract(m.x / 2.4);
+      a = step(abs(cx - 0.5), 0.22) * step(0.45, m.y) * step(m.y, 1.35);
+      vec3 pc = fShopCol(fHash(vec2(floor(m.x / 0.09), s + 2.0))) * 0.75 * (0.8 + 0.2 * step(0.15, fract(m.x / 0.09)));
+      mc = mix(vec3(0.36, 0.28, 0.28), pc, fDet(0.09, fp));
+    } else if (kind < 2.0) {
+      a = step(m.y, 1.05) * step(0.6, m.x) * step(m.x, W - 1.5);
+      mc = mix(vec3(0.3, 0.2, 0.14), vec3(0.85, 0.83, 0.8), step(0.98, m.y));
+      float mach = step(abs(m.x - W * 0.4), 0.35) * step(1.05, m.y) * step(m.y, 1.5);
+      a = max(a, mach);
+      mc = mix(mc, vec3(0.6, 0.6, 0.62), mach);
+    } else if (kind < 3.0) {
+      float gx = fract(m.x / 2.2);
+      a = step(abs(gx - 0.5), 0.36) * step(m.y, 1.55);
+      float row = floor(m.y / 0.38);
+      vec3 pc = mix(vec3(0.75), fShopCol(fHash(vec2(floor(m.x / 0.16), row + s))), step(0.07, fract(m.y / 0.38)) * 0.85);
+      mc = mix(vec3(0.52, 0.45, 0.43), pc, fDet(0.16, fp));
+    } else if (kind < 4.0) {
+      float px = m.x - W * (0.3 + 0.4 * fHash(vec2(s, 8.0)));
+      a = step(abs(px), 0.35) * step(m.y, 0.95);
+      float sc = step(length(vec2(px, (m.y - 1.35) * 0.7)), 0.32) * step(0.95, m.y);
+      a = max(a, sc);
+      mc = mix(vec3(0.9), fShopCol(fHash(vec2(s, 5.0))), sc);
+    } else {
+      a = step(m.y, 1.1) * step(0.5, m.x) * step(m.x, W - 0.8);
+      mc = vec3(0.06);
+      e += a * smoothstep(0.15, 0.0, abs(m.y - 0.15)) * vec3(1.0, 0.3, 0.6) * 1.2;
+    }
+    if (a > 0.5) {
+      c = mc;
+      shade = 0.85;
+      t = tm;
+    }
+  }
+  // front display layer just behind the glass
+  float tf = 0.75 / rz;
+  if (tf < t) {
+    vec2 f = p + rd.xy * tf;
+    float a = 0.0;
+    vec3 fc2 = vec3(0.0);
+    if (kind < 1.0) {
+      // mannequins on a low platform
+      float mx = fract(f.x / 2.8) * 2.8 - 1.4;
+      float body = step(abs(mx), 0.19 - 0.05 * step(f.y, 0.95)) * step(0.15, f.y) * step(f.y, 1.5);
+      float legGap = step(abs(mx), 0.03) * step(f.y, 0.9);
+      float head = step(length(vec2(mx, f.y - 1.65)), 0.11);
+      a = max(body * (1.0 - legGap), head);
+      fc2 = f.y > 1.55 ? vec3(0.85, 0.84, 0.82) : fShopCol(fHash(vec2(floor(f.x / 2.8), s + 6.0)));
+      float plat = step(f.y, 0.15);
+      a = max(a, plat);
+      fc2 = mix(fc2, vec3(0.9), plat);
+    } else if (kind < 2.0) {
+      // cafe tables and chairs
+      float tx2 = fract(f.x / 1.9) * 1.9 - 0.95;
+      float top = step(abs(f.y - 0.74), 0.03) * step(abs(tx2), 0.38);
+      float leg = step(abs(tx2), 0.03) * step(f.y, 0.74);
+      float cd = abs(abs(tx2) - 0.62);
+      float seat = step(cd, 0.2) * step(abs(f.y - 0.46), 0.03);
+      float back = step(abs(cd - 0.18), 0.025) * step(f.y, 0.9);
+      a = max(max(top, leg), max(seat, back));
+      fc2 = vec3(0.12, 0.1, 0.09);
+    } else if (kind < 3.0) {
+      a = step(abs(fract(f.x / 3.3) - 0.5) * 3.3, 0.45) * step(f.y, 1.2);
+      fc2 = fShopCol(fHash(vec2(floor(f.x / 3.3), s + 1.0)));
+    }
+    if (a > 0.5) {
+      c = fc2;
+      shade = 0.95;
+      t = tf;
+    }
+  }
+  float fall = exp(-t * 0.08);
+  vec3 dayFill = vec3(uDayInt) * 0.16 * fall;
+  // night exposure is raised by the camera, so shop lighting stays nearly constant
+  vec3 L = lightC * level * mix(0.2, 0.24, lightsOn) + dayFill;
+  return c * shade * L + e * mix(0.6, 0.75, lightsOn);
+}
+
 struct FacadeOut {
   vec3 albedo;
   float rough;
@@ -135,7 +344,8 @@ struct FacadeOut {
 FacadeOut fEval(vec2 uv, vec3 wallCol, vec3 rdW, vec3 T, vec3 N, float lod) {
   FacadeOut o;
   float style = floor(vFA.x + 0.5);
-  float seed = vFA.y;
+  // varyings carry tiny interpolation error; hashing would turn it into noise
+  float seed = (floor(vFA.y * 4096.0) + 0.5) / 4096.0;
   float floorH = vFA.z;
   float bayW = vFA.w;
   float winW = vFB.x;
@@ -170,45 +380,91 @@ FacadeOut fEval(vec2 uv, vec3 wallCol, vec3 rdW, vec3 T, vec3 N, float lod) {
 
   // --- ground floor storefronts ---
   if (uv.y < groundH && groundH > 0.5) {
-    float pw = 2.4;
-    float cellX = floor(uv.x / pw);
-    float lx = fract(uv.x / pw) * pw;
-    float sy0 = 0.35, sy1 = groundH - 0.75;
-    float mull = step(lx, 0.07) + step(pw - 0.07, lx);
-    float inGlass = step(sy0, uv.y) * step(uv.y, sy1);
-    float shopSeed = fHash(vec2(floor(uv.x / 9.0), seed * 91.0));
+    // 9 m shop units separated by stucco pilasters
+    float U = 9.0;
+    float unitI = floor(uv.x / U);
+    float ux = uv.x - unitI * U;
+    float shopSeed = fHash(vec2(unitI, seed * 91.0));
+    float kind = floor(fHash(vec2(shopSeed, 4.7)) * 5.0);
+    float pil = 0.35;
+    float sy0 = 0.45, sy1 = groundH - 0.75;
+    float transom = min(2.65, sy1 - 0.45);
+    // pane layout: 4 panes, one of them holds the door
+    float gx = ux - pil;
+    float GW = U - 2.0 * pil;
+    float paneW = GW / 4.0;
+    float paneI = floor(gx / paneW);
+    float px = gx - paneI * paneW;
+    float doorI = floor(fHash(vec2(shopSeed, 2.2)) * 4.0);
+    float isDoorPane = step(abs(paneI - doorI), 0.1);
+    float dx = abs(px - paneW * 0.5);
+    float inDoor = isDoorPane * step(dx, 0.55) * step(uv.y, transom);
+    float mw = 0.055;
+    float mull = step(px, mw * 0.5) + step(paneW - mw * 0.5, px);
+    mull += step(abs(uv.y - transom), 0.05);
+    mull += isDoorPane * step(abs(dx - 0.55), 0.06) * step(uv.y, transom);
+    float bottom = mix(sy0, 0.06, inDoor);
+    float inGlass = step(bottom, uv.y) * step(uv.y, sy1) * step(0.0, gx) * step(gx, GW);
+    vec3 fc = fFrameCol(mod(floor(frameT + 0.5) + floor(shopSeed * 3.0), 4.0));
+    if (lod > 0.99 && gx > 0.0 && gx < GW && uv.y < sy1) {
+      // distant: averaged glass + glow
+      float closedF = step(0.82, shopSeed) * lightsOn;
+      o.albedo = mix(vec3(0.03), fc, 0.12);
+      o.rough = 0.15;
+      o.metal = 0.0;
+      o.emis = vec3(0.07, 0.062, 0.055) * (0.6 + 2.2 * lightsOn) * (1.0 - closedF);
+      o.nOff = vec3(0.0);
+      o.glass = 1.0;
+      return o;
+    }
     if (inGlass > 0.5 && mull < 0.5) {
+      // push bar on the door
+      if (inDoor > 0.5 && abs(uv.y - 1.05) < 0.025 && dx < 0.45) {
+        o.albedo = vec3(0.6); o.rough = 0.25; o.metal = 1.0; o.nOff = vec3(0.0, 0.4, 0.0);
+        return o;
+      }
       float closed = step(0.82, shopSeed) * lightsOn;
-      vec2 rp = vec2(lx, uv.y);
-      vec3 inr = fInterior(rp, normalize(rdL), vec2(pw, groundH), 7.0, shopSeed * 37.0 + cellX * 0.01, 1.0, fHash(vec2(shopSeed, 1.0)), 1.0);
-      float lit = mix(0.25, 1.0, step(0.15, shopSeed));
-      vec3 shopE = inr * lit * (0.6 + 1.4 * lightsOn) * (1.0 - closed);
+      vec3 inr = fShop(vec2(gx, uv.y), normalize(rdL), GW, groundH, kind, shopSeed * 37.0, lightsOn);
       // roll-down shutter on closed shops at night
       vec3 shutter = vec3(0.45, 0.46, 0.47) * (0.75 + 0.25 * step(0.5, fract(uv.y * 8.0)));
-      o.albedo = mix(vec3(0.02, 0.025, 0.03), shutter, closed);
-      o.rough = mix(0.04, 0.5, closed);
+      // frosted vinyl band on some shops
+      float vinyl = step(0.7, fHash(vec2(shopSeed, 9.1))) * (1.0 - inDoor) *
+        (step(abs(uv.y - 1.45), 0.1) * 0.35 + step(abs(abs(uv.y - 1.45) - 0.14), 0.012));
+      o.albedo = mix(mix(vec3(0.02, 0.025, 0.03), vec3(0.75), vinyl * 0.6), shutter, closed);
+      o.rough = mix(mix(0.03, 0.4, vinyl), 0.5, closed);
       o.metal = closed * 0.7;
-      float fres = pow(1.0 - clamp(-rdL.z, 0.0, 1.0), 4.0);
-      o.emis = shopE * (1.0 - fres * 0.6);
+      float fres = pow(1.0 - clamp(rdL.z, 0.0, 1.0), 4.0);
+      o.emis = inr * (1.0 - fres * 0.7) * (1.0 - closed) * (1.0 - vinyl * 0.5);
       o.glass = 1.0 - closed;
       o.nOff = vec3(0.0);
       return o;
     }
-    // frames & sign band
-    vec3 fc = fFrameCol(frameT);
-    if (uv.y > sy1 && uv.y < groundH - 0.05) {
-      // sign / fascia band
-      vec3 band = mix(wallCol * 0.9, fc, 0.3);
-      o.albedo = band;
+    if (uv.y > sy1 && uv.y < groundH - 0.05 && gx > 0.0 && gx < GW) {
+      // fascia band (signs are separate geometry)
+      o.albedo = mix(wallCol * 0.9, fc, 0.35);
       o.nOff = vec3(0.0, 0.3, 0.0) * step(groundH - 0.2, uv.y);
       return o;
     }
-    if (mull > 0.5 || uv.y < sy0) {
-      o.albedo = uv.y < sy0 ? wallCol * 0.5 : fc;
-      o.rough = 0.35;
-      o.metal = uv.y < sy0 ? 0.0 : 0.6;
+    if (gx < 0.0 || gx > GW) {
+      // pilaster with a darker plinth
+      o.albedo = mix(wallCol * 0.85, wallCol * 0.45, step(uv.y, 0.35));
+      o.nOff = vec3(sign(gx) * 0.35 * step(abs(abs(ux - U * 0.5) - (U * 0.5 - pil)), 0.04), 0.0, 0.0);
       return o;
     }
+    if (uv.y < bottom) {
+      // bulkhead: polished stone or tile
+      float bt = fHash(vec2(shopSeed, 6.6));
+      o.albedo = bt < 0.4 ? vec3(0.05, 0.05, 0.055) : bt < 0.7 ? vec3(0.55, 0.52, 0.48) : mix(wallCol, vec3(0.1), 0.4);
+      o.rough = bt < 0.4 ? 0.15 : 0.45;
+      o.nOff = vec3(0.0, 0.4, 0.0) * step(bottom - 0.04, uv.y);
+      return o;
+    }
+    // mullions and door frame
+    o.albedo = fc;
+    o.rough = 0.35;
+    o.metal = 0.6;
+    o.nOff = vec3(0.0);
+    return o;
   }
   if (uv.y > topH) return o;
 
@@ -411,6 +667,8 @@ export function createFacadeMaterial(stucco: PBRTextures, simple: boolean) {
           #ifdef FACADE_SIMPLE
             fLod = max(fLod, step(0.03, fw.x / max(vFA.w, 0.5)));
           #endif
+          fPix = max(fw.x, fw.y);
+          fCamD = length(vFogWorldPos - cameraPosition);
           FacadeOut fo;
           if (abs(fN.y) > 0.5) {
             // horizontal faces (caps / ledges) - plain stucco

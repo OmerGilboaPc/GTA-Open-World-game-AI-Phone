@@ -233,7 +233,7 @@ export function terrainHeight(x: number, z: number): number {
   const dx = Math.max(LAND.x0 - x, 0, x - BEACH_X0);
   const dz = Math.max(LAND.z0 - z, 0, z - LAND.z1);
   const d = Math.hypot(dx, dz);
-  return SEA_LEVEL - 2.5 - Math.min(d * 0.05, 4);
+  return SEA_LEVEL - 4.5 - Math.min(d * 0.06, 7);
 }
 
 /** Bounds of all terrain we render (heightfield + water). */

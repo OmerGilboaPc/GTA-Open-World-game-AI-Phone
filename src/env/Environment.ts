@@ -343,7 +343,8 @@ export class Environment {
   private captureEnvironment(lightColor: THREE.Color, lightI: number, amb: THREE.Color) {
     // ground & skyline radiance approximations (unlit materials in the probe)
     const sunTerm = lightColor.clone().multiplyScalar((lightI * Math.max(this.lightDir.y, 0)) / Math.PI);
-    const ground = new THREE.Color(0.16, 0.15, 0.14).multiply(sunTerm.clone().add(amb.clone().multiplyScalar(0.8)));
+    // average bounce albedo of pale pavements, sand and stucco
+    const ground = new THREE.Color(0.3, 0.27, 0.24).multiply(sunTerm.clone().add(amb.clone().multiplyScalar(0.8)));
     (this.envGround.material as THREE.MeshBasicMaterial).color.copy(ground);
     const facade = new THREE.Color(0.55, 0.5, 0.46).multiply(
       lightColor.clone().multiplyScalar(lightI * 0.18).add(amb.clone().multiplyScalar(0.9)),

@@ -88,23 +88,27 @@ void surface(vec2 uv, out vec3 albedo, out float height, out float rough, out fl
 const S_SAND = /* glsl */ `
 void surface(vec2 uv, out vec3 albedo, out float height, out float rough, out float ao, out float metal) {
   vec2 w = vec2(sbGFbmP(uv * 3.0, vec2(3.0), 4), sbGFbmP(uv * 3.0 + 5.2, vec2(3.0), 4));
-  // wind ripples
-  float rip = sin((uv.x * 6.2831 * 28.0) + (uv.y * 6.2831 * 6.0) + w.x * 7.0);
-  rip = rip * 0.5 + 0.5;
-  rip = pow(rip, 1.6);
+  // wind ripples only in patches; most of a busy beach is trampled and lumpy
+  float rip = sin((uv.x * 6.2831 * 28.0) + (uv.y * 6.2831 * 6.0) + w.x * 9.0);
+  rip = pow(rip * 0.5 + 0.5, 1.6);
+  float ripMask = smoothstep(0.5, 0.78, sbFbmP(uv * 2.0 + 7.3, vec2(2.0), 4));
   float grain = sbVNoiseP(uv * 900.0, vec2(900.0));
   float grain2 = sbVNoiseP(uv * 400.0 + 3.0, vec2(400.0));
   float big = sbFbmP(uv * 4.0, vec2(4.0), 5);
-  vec3 base = mix(vec3(0.72, 0.62, 0.47), vec3(0.86, 0.79, 0.64), big);
-  base *= 0.9 + 0.12 * grain + 0.06 * rip;
+  float lumps = sbFbmP(uv * 14.0 + 2.1, vec2(14.0), 4);
+  // trampled: soft scuffs where people walked
+  vec3 fp = sbVoronoiP(uv * 9.0 + w * 0.6, vec2(9.0), 1.0);
+  float dimple = smoothstep(0.5, 0.1, fp.x) * step(0.72, fp.z) * 0.5;
+  vec3 base = mix(vec3(0.56, 0.47, 0.35), vec3(0.70, 0.62, 0.49), big);
+  base *= 0.9 + 0.12 * grain + 0.04 * rip * ripMask;
   // shell fragments and dark grains
   vec3 sh = sbVoronoiP(uv * 120.0, vec2(120.0), 1.0);
   float shell = smoothstep(0.12, 0.05, sh.x) * step(0.93, sh.z);
   float dark = step(0.86, grain2) * 0.3;
-  albedo = base * (1.0 - dark * 0.4) + shell * vec3(0.25, 0.22, 0.2);
-  height = rip * 0.5 + big * 0.4 + grain * 0.15 + shell * 0.2;
+  albedo = base * (1.0 - dark * 0.4) * (1.0 - dimple * 0.06) + shell * vec3(0.25, 0.22, 0.2);
+  height = rip * ripMask * 0.22 + big * 0.4 + lumps * 0.45 + grain * 0.15 - dimple * 0.25 + shell * 0.2;
   rough = 0.92 - shell * 0.3;
-  ao = 0.9 + 0.1 * rip;
+  ao = (0.92 + 0.08 * rip * ripMask) * (1.0 - dimple * 0.15);
   metal = 0.0;
 }`;
 
@@ -308,7 +312,26 @@ export function buildMaterials(tf: TextureFactory, size: number): MaterialLib {
   const sand = tf.standard(tx.sand);
   const metal = patchMaterial(new THREE.MeshStandardMaterial({ vertexColors: true, metalness: 0.9, roughness: 0.32 }), { wet: 'surface' });
   const paint = patchMaterial(new THREE.MeshStandardMaterial({ vertexColors: true, metalness: 0.0, roughness: 0.45 }), { wet: 'surface' });
-  const fabric = patchMaterial(new THREE.MeshStandardMaterial({ vertexColors: true, metalness: 0, roughness: 0.85, side: THREE.DoubleSide }), { wet: 'surface' });
+  // awning / umbrella canvas: sunlight shines through, so the shaded underside
+  // glows with the fabric colour instead of going black
+  const fabric = patchMaterial(new THREE.MeshStandardMaterial({ vertexColors: true, metalness: 0, roughness: 0.85, side: THREE.DoubleSide }), {
+    wet: 'surface',
+    key: 'fabric',
+    custom: (s) => {
+      s.uniforms.uSunColorF = G.uSunColor;
+      s.fragmentShader = s.fragmentShader
+        .replace('#include <common>', '#include <common>\nuniform vec3 uSunColorF;')
+        .replace(
+          '#include <emissivemap_fragment>',
+          `#include <emissivemap_fragment>
+          {
+            vec3 sbNW = inverseTransformDirection(normal, viewMatrix);
+            float sbBack = smoothstep(0.05, -0.35, dot(sbNW, uSunDir));
+            totalEmissiveRadiance += diffuseColor.rgb * uSunColorF * sbBack * 0.22;
+          }`,
+        );
+    },
+  });
   const plastic = patchMaterial(new THREE.MeshStandardMaterial({ vertexColors: true, metalness: 0, roughness: 0.4 }), { wet: 'surface' });
   const darkGlass = patchMaterial(new THREE.MeshStandardMaterial({ color: 0x0a0d10, metalness: 0.2, roughness: 0.05 }));
   const markings = patchMaterial(
