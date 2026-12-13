@@ -117,7 +117,7 @@ vec3 fInterior(vec2 p, vec3 rd, vec2 room, float depth, float seed, float lit, f
   float fall = exp(-clamp(h.z, 0.0, 20.0) * 0.18);
   vec3 lightC = fLightCol(lightH);
   vec3 dayL = vec3(uDayInt) * (0.25 + 0.5 * fall);
-  vec3 nightL = lit * lightC * (1.6 + 1.6 * (1.0 - abs(h.y / room.y - 0.85))) * (0.55 + 0.45 * fall);
+  vec3 nightL = lit * lightC * (1.0 + 1.0 * (1.0 - abs(h.y / room.y - 0.85))) * (0.55 + 0.45 * fall);
   nightL *= 1.0 + shop * 1.5;
   vec3 col = c * shade * (dayL + nightL);
   return col;
@@ -327,9 +327,10 @@ vec3 fShop(vec2 p, vec3 rd, float W, float H, float kind, float s, float lightsO
   }
   float fall = exp(-t * 0.08);
   vec3 dayFill = vec3(uDayInt) * 0.16 * fall;
-  // night exposure is raised by the camera, so shop lighting stays nearly constant
-  vec3 L = lightC * level * mix(0.2, 0.24, lightsOn) + dayFill;
-  return c * shade * L + e * mix(0.6, 0.75, lightsOn);
+  // the camera opens up ~3x at night: scale shop lighting down so lit
+  // interiors stay readable instead of blowing out to white
+  vec3 L = lightC * level * mix(0.2, 0.12, lightsOn) + dayFill;
+  return c * shade * L + e * mix(0.6, 0.38, lightsOn);
 }
 
 struct FacadeOut {
@@ -412,7 +413,7 @@ FacadeOut fEval(vec2 uv, vec3 wallCol, vec3 rdW, vec3 T, vec3 N, float lod) {
       o.albedo = mix(vec3(0.03), fc, 0.12);
       o.rough = 0.15;
       o.metal = 0.0;
-      o.emis = vec3(0.07, 0.062, 0.055) * (0.6 + 2.2 * lightsOn) * (1.0 - closedF);
+      o.emis = vec3(0.07, 0.062, 0.055) * (0.8 + 0.6 * lightsOn) * (1.0 - closedF);
       o.nOff = vec3(0.0);
       o.glass = 1.0;
       return o;
@@ -434,7 +435,7 @@ FacadeOut fEval(vec2 uv, vec3 wallCol, vec3 rdW, vec3 T, vec3 N, float lod) {
       o.rough = mix(mix(0.03, 0.4, vinyl), 0.5, closed);
       o.metal = closed * 0.7;
       float fres = pow(1.0 - clamp(rdL.z, 0.0, 1.0), 4.0);
-      o.emis = inr * (1.0 - fres * 0.7) * (1.0 - closed) * (1.0 - vinyl * 0.5);
+      o.emis = inr * (1.0 - fres * 0.85) * (1.0 - closed) * (1.0 - vinyl * 0.5);
       o.glass = 1.0 - closed;
       o.nOff = vec3(0.0);
       return o;
@@ -506,7 +507,7 @@ FacadeOut fEval(vec2 uv, vec3 wallCol, vec3 rdW, vec3 T, vec3 N, float lod) {
     o.albedo = mix(o.albedo, gA, glassFrac * (style > 2.5 && style < 3.5 ? 0.85 : 1.0));
     o.rough = mix(0.85, 0.1, glassFrac);
     o.metal = glass.a * glassFrac;
-    o.emis = lit * fLightCol(lightH) * 1.6 * glassFrac * lightsOn;
+    o.emis = lit * fLightCol(lightH) * 1.05 * glassFrac * lightsOn;
     o.nOff = vec3(0.0);
     o.glass = glassFrac;
     return o;
@@ -538,7 +539,7 @@ FacadeOut fEval(vec2 uv, vec3 wallCol, vec3 rdW, vec3 T, vec3 N, float lod) {
       float bl = step(fHash(cellId + 9.0), blindP) * fHash(cellId + 3.0);
       if (ly > floorH - 0.95 - bl * (floorH - 1.0)) {
         float slat = 0.8 + 0.2 * step(0.5, fract(ly * 22.0));
-        o.emis = (vec3(0.6, 0.58, 0.55) * slat) * (uDayInt * 0.4 + lit * fLightCol(lightH) * 1.4) * (1.0 - glass.a * 0.7);
+        o.emis = (vec3(0.6, 0.58, 0.55) * slat) * (uDayInt * 0.4 + lit * fLightCol(lightH) * 0.5) * (1.0 - glass.a * 0.7);
       }
     }
     return o;
@@ -616,7 +617,7 @@ FacadeOut fEval(vec2 uv, vec3 wallCol, vec3 rdW, vec3 T, vec3 N, float lod) {
   if (gp.y > wsize.y * (1.0 - cover)) {
     float slat = 0.75 + 0.25 * step(0.4, fract(gp.y * 18.0));
     vec3 bc = mix(vec3(0.85, 0.82, 0.76), vec3(0.75, 0.55, 0.45), step(0.7, fHash(cellId + 4.0)));
-    inr = bc * slat * (uDayInt * 0.5 + lit * fLightCol(lightH) * 1.3);
+    inr = bc * slat * (uDayInt * 0.5 + lit * fLightCol(lightH) * 0.42);
   }
   // TV flicker in some dark rooms
   float tv = (1.0 - lit) * step(0.93, h2) * lightsOn;

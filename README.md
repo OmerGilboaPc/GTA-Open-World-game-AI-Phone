@@ -8,7 +8,14 @@ The game is built for phones. Open the link on an iPhone or Android phone, turn 
 
 ## What's in it
 
-- **The city:** about 1 km² with no loading screens. It has an Ocean Drive–style strip of neon Art Deco hotels with café terraces, Collins and Washington avenues with towers, shops and apartments, and a pedestrian mall. There are bay-front mansions, a park, a palm-lined beach park, lifeguard towers, umbrellas, a marina with yachts, and open ocean.
+- **The city:** about 1 km² with no loading screens.
+  - an Ocean Drive–style strip of neon Art Deco hotels with café terraces
+  - Collins and Washington avenues with towers, shops and apartments
+  - a pedestrian mall: shopfronts on both sides, a fountain, palm planters, café tables under umbrellas and shade sails, and a glass pavilion
+  - residential blocks with shared gardens, pools and resident parking; bay-front houses and mansions with pools and docks
+  - a city park with footpaths, a fountain, benches and lamps
+  - a palm-lined beach park, lifeguard towers and umbrellas, a marina with moored yachts, and open ocean
+  - dressed rooftops: stair bulkheads, HVAC units and ducts, skylights, solar panels and dishes
 - **Graphics:**
   - PBR materials with textures baked on the GPU at load
   - shader-detailed facades: interior-mapped rooms behind every window, and storefronts with furnished shop interiors
