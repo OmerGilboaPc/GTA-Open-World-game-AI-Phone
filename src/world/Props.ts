@@ -29,7 +29,6 @@ function frame(b: MeshBuilder, x: number, y: number, z: number, rot: number) {
 
 export function definePropMaterials(chunks: ChunkSet, mats: MaterialLib, tf: TextureFactory) {
   mats.paint.side = THREE.DoubleSide;
-  chunks.define('darkGlass', { material: patchMaterial(new THREE.MeshStandardMaterial({ color: 0x0b0f14, roughness: 0.04, metalness: 0.3 })), castShadow: false, receiveShadow: true, maxDist: 700 });
 
   // hedges: trimmed ficus with a leafy baked texture
   const hedgeTex = tf.bakePBR(
@@ -142,6 +141,7 @@ export class PropBuilder {
     for (const a of anchors.acUnits) this.acUnit(a.x, a.y, a.z, a.rot);
     for (const h of anchors.hedges) this.hedge(h.x, h.z, h.w, h.d, h.h, h.rot);
     for (const d of anchors.docks) this.dock(d.x, d.z, d.rot, d.len);
+    for (const p of anchors.plazas) this.plaza(p);
     this.marina();
   }
 
@@ -494,6 +494,181 @@ export class PropBuilder {
   }
 
   // ------------------------------------------------------------------
+  // Pedestrian plaza (Lincoln Road mall): paving bands, a tiered fountain,
+  // raised planters with benches, lamps, café clusters under umbrellas and
+  // shade sails in front of the storefronts.
+  // ------------------------------------------------------------------
+  private plaza(p: Anchors['plazas'][number]) {
+    const r = this.rng;
+    const y = CURB_H;
+    const cz = (p.z0 + p.z1) / 2;
+    // light concrete bands across the clay pavers, plus two lengthwise ones
+    // framing the central axis
+    for (let x = p.x0 + 3; x < p.x1 - 2; x += 6.5) this.b('sidewalk', x, cz).hrect(x - 0.6, p.z0 + 0.2, x + 0.6, p.z1 - 0.2, y + 0.018);
+    for (const dz of [-6.2, 6.2]) this.b('sidewalk', p.fx, cz + dz).hrect(p.x0 + 0.2, cz + dz - 0.45, p.x1 - 0.2, cz + dz + 0.45, y + 0.016);
+    this.fountain(p.fx, y, p.fz);
+    for (const [x, z, w, d] of p.planters) {
+      this.planter(x, y, z, w, d);
+      for (const bx of [-1.8, 1.8]) {
+        this.bench(x + bx, y, z - d / 2 - 0.75, 0);
+        this.bench(x + bx, y, z + d / 2 + 0.75, Math.PI);
+      }
+      if (x + 8 < p.x1 - 28 && Math.abs(x + 8 - p.fx) > 7) this.decoLamp(x + 8, y, z);
+    }
+    for (const dx of [-7.5, 7.5]) {
+      this.decoLamp(p.fx + dx, y, p.fz - 5);
+      this.decoLamp(p.fx + dx, y, p.fz + 5);
+    }
+    // café clusters in front of the shops (between the street trees)
+    const umb = [0xefe6d2, 0x2f4f3e, 0x22364a, 0xb5523b, 0xd8c7a3];
+    let k = 0;
+    for (const side of [-1, 1]) {
+      const zc = side < 0 ? p.z0 + 4.4 : p.z1 - 4.4;
+      const off = side < 0 ? 14.5 : 7;
+      for (let x = p.x0 + off; x < p.x1 - 6; x += 15, k++) {
+        const color = c3(umb[k % umb.length]);
+        if (k % 3 === 1) {
+          this.shadeSail(x, zc, 8.6, 5.2, color);
+          for (const dx of [-2.2, 0, 2.2]) this.cafeSet(x + dx, zc + r.range(-0.5, 0.5), r.range(0, 6));
+        } else {
+          for (const dx of [-1.7, 1.7]) {
+            this.cafeSet(x + dx, zc, r.range(0, 6));
+            this.umbrella(x + dx, y + 0.18, zc, color, false);
+          }
+        }
+      }
+      // bins at the plaza ends
+      this.bin(p.x0 + 2, y, zc + side * -3);
+      this.bin(p.x1 - 2, y, zc + side * -3);
+    }
+  }
+
+  /** Tiered stone fountain with a turquoise basin. */
+  private fountain(x: number, y: number, z: number) {
+    const R = 4.2,
+      rim = 0.4,
+      hW = 0.55,
+      seg = 28;
+    const t = this.b('trim', x, z);
+    const stone = c3(0xe4ddcf);
+    t.setColor(stone);
+    t.cylinder(x, y, z, R, R, hW, seg, false);
+    this.annulus(t, x, z, R - rim, R, y + hW, seg);
+    this.innerWall(t, x, z, R - rim, y + 0.05, y + hW, seg);
+    t.setColor(c3(0x5fa6b0));
+    t.cylinder(x, y + 0.02, z, R - rim, R - rim, 0.03, seg, true);
+    // pedestal, upper bowl and finial
+    t.setColor(stone);
+    t.cylinder(x, y, z, 0.75, 0.5, 1.5, 14, false);
+    t.cylinder(x, y + 1.5, z, 0.45, 1.65, 0.38, 20, false);
+    this.annulus(t, x, z, 1.45, 1.65, y + 1.88, 20);
+    this.innerWall(t, x, z, 1.45, y + 1.7, y + 1.88, 20);
+    t.cylinder(x, y + 1.88, z, 0.22, 0.16, 0.9, 10, true);
+    t.sphere(x, y + 2.85, z, 0.2, 10, 7);
+    const w = this.b('water', x, z);
+    w.setColor([1, 1, 1]);
+    w.cylinder(x, y + hW - 0.14, z, R - rim, R - rim, 0.001, seg, true);
+    w.cylinder(x, y + 1.8, z, 1.45, 1.45, 0.001, 20, true);
+    this.col.addCircle(x, z, R, -1, y + hW + 0.1, 'fountain');
+  }
+
+  private annulus(b: MeshBuilder, cx: number, cz: number, r0: number, r1: number, y: number, seg: number) {
+    const base = b.vertexCount;
+    for (let i = 0; i <= seg; i++) {
+      const a = (i / seg) * Math.PI * 2;
+      const c = Math.cos(a),
+        s = Math.sin(a);
+      b.vertex(cx + c * r0, y, cz + s * r0, 0, 1, 0, c * r0, s * r0);
+      b.vertex(cx + c * r1, y, cz + s * r1, 0, 1, 0, c * r1, s * r1);
+    }
+    for (let i = 0; i < seg; i++) {
+      const a = base + i * 2;
+      b.idx.push(a, a + 3, a + 1, a, a + 2, a + 3);
+    }
+  }
+
+  /** Inward-facing cylinder wall (basin sides). */
+  private innerWall(b: MeshBuilder, cx: number, cz: number, r: number, y0: number, y1: number, seg: number) {
+    const base = b.vertexCount;
+    for (let i = 0; i <= seg; i++) {
+      const a = (i / seg) * Math.PI * 2;
+      const c = Math.cos(a),
+        s = Math.sin(a);
+      b.vertex(cx + c * r, y0, cz + s * r, -c, 0, -s, a * r, 0);
+      b.vertex(cx + c * r, y1, cz + s * r, -c, 0, -s, a * r, y1 - y0);
+    }
+    for (let i = 0; i < seg; i++) {
+      const a = base + i * 2;
+      b.idx.push(a, a + 3, a + 1, a, a + 2, a + 3);
+    }
+  }
+
+  /** Raised stone planter filled with clipped greenery. */
+  private planter(x: number, y: number, z: number, w: number, d: number) {
+    const t = this.b('trim', x, z);
+    t.setColor(c3(0xd9d2c3));
+    t.box(x, y, z, w, 0.55, d);
+    t.setColor(c3(0xe9e3d6));
+    t.box(x, y + 0.55, z, w + 0.24, 0.08, d + 0.24);
+    const h = this.b('hedge', x, z);
+    h.setColor([1, 1, 1]);
+    h.box(x, y + 0.63, z, w - 0.3, 0.35, d - 0.3);
+    this.col.addBox(x, z, w / 2 + 0.12, d / 2 + 0.12, 0, -1, y + 0.65, 'planter');
+  }
+
+  /** Hypar shade sail on four poles (alternating high/low corners). */
+  private shadeSail(x: number, z: number, w: number, d: number, color: [number, number, number]) {
+    const y = CURB_H;
+    const hw = w / 2,
+      hd = d / 2;
+    const corners: [number, number, number][] = [
+      [x - hw, y + 4.6, z - hd],
+      [x + hw, y + 3.5, z - hd],
+      [x + hw, y + 4.6, z + hd],
+      [x - hw, y + 3.5, z + hd],
+    ];
+    const m = this.b('metal', x, z);
+    m.setColor(c3(0xcfd2d4));
+    for (const [cx, cy, cz] of corners) {
+      const ox = Math.sign(cx - x) * 0.35,
+        oz = Math.sign(cz - z) * 0.35;
+      m.cylinder(cx + ox, y, cz + oz, 0.07, 0.06, cy - y + 0.25, 8, true);
+      this.col.addCircle(cx + ox, cz + oz, 0.1, -1, cy + 0.3, 'pole');
+    }
+    const f = this.b('fabric', x, z);
+    f.setColor(color);
+    const N = 6;
+    const base = f.vertexCount;
+    const P = (u: number, v: number) => {
+      const [a, b, c, e] = corners;
+      const px = (1 - v) * ((1 - u) * a[0] + u * b[0]) + v * ((1 - u) * e[0] + u * c[0]);
+      const pz = (1 - v) * ((1 - u) * a[2] + u * b[2]) + v * ((1 - u) * e[2] + u * c[2]);
+      const sag = Math.sin(u * Math.PI) * Math.sin(v * Math.PI) * 0.22;
+      const py = (1 - v) * ((1 - u) * a[1] + u * b[1]) + v * ((1 - u) * e[1] + u * c[1]) - sag;
+      // pull the edges in (catenary cut) so the sail reads as tensioned fabric
+      const ex = Math.sin(v * Math.PI) * 0.35 * (u < 0.5 ? 1 : -1) * Math.abs(1 - 2 * u) ** 6;
+      const ez = Math.sin(u * Math.PI) * 0.35 * (v < 0.5 ? 1 : -1) * Math.abs(1 - 2 * v) ** 6;
+      return V3(px + ex, py, pz + ez);
+    };
+    for (let j = 0; j <= N; j++)
+      for (let i = 0; i <= N; i++) {
+        const u = i / N,
+          v = j / N;
+        const q = P(u, v);
+        const du = P(Math.min(1, u + 0.01), v).sub(P(Math.max(0, u - 0.01), v));
+        const dv = P(u, Math.min(1, v + 0.01)).sub(P(u, Math.max(0, v - 0.01)));
+        const n = dv.cross(du).normalize();
+        if (n.y < 0) n.negate();
+        f.vertex(q.x, q.y, q.z, n.x, n.y, n.z, u * w, v * d);
+      }
+    for (let j = 0; j < N; j++)
+      for (let i = 0; i < N; i++) {
+        const a = base + j * (N + 1) + i;
+        f.idx.push(a, a + N + 1, a + 1, a + 1, a + N + 1, a + N + 2);
+      }
+  }
+
+  // ------------------------------------------------------------------
   // Pools, AC units, hedges
   // ------------------------------------------------------------------
   private pool(x: number, y: number, z: number, w: number, d: number, rot: number) {
@@ -681,6 +856,7 @@ export class PropBuilder {
     sup.setMatrix(null);
     const g = this.b('darkGlass', x, z);
     frame(g, x, y, z, rot);
+    g.setColor([1, 1, 1]);
     g.box(0, fb + 0.7, -L * 0.05, cw + 0.04, 0.9, cl * 0.9, { top: false });
     g.box(0, fb + 2.35, -L * 0.12, cw * 0.85 + 0.04, 0.8, cl * 0.6 * 0.85, { top: false });
     g.setMatrix(null);

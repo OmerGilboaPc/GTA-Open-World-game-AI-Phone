@@ -28,6 +28,8 @@ export function defineBuildingMaterials(chunks: ChunkSet, mats: MaterialLib, tf:
   const facade = createFacadeMaterial(mats.textures.stucco, simpleFacade);
   chunks.define('facade', { material: facade.material, castShadow: true, receiveShadow: true, extra: FACADE_ATTRS });
   chunks.define('trim', { material: mats.trim, castShadow: true, receiveShadow: true });
+  // solar panels, skylights, yacht windows (vertex colour tints the glass)
+  chunks.define('darkGlass', { material: patchMaterial(new THREE.MeshStandardMaterial({ color: 0x0b0f14, roughness: 0.04, metalness: 0.3, vertexColors: true })), castShadow: false, receiveShadow: true, maxDist: 700 });
   chunks.define('roof', { material: mats.roof, castShadow: false, receiveShadow: true, maxDist: 900 });
   chunks.define('terracotta', { material: mats.terracotta, castShadow: true, receiveShadow: true });
   chunks.define('metal', { material: mats.metal, castShadow: propShadows, receiveShadow: true, maxDist: 420 });
@@ -164,25 +166,40 @@ export function generateBuildings(plan: CityPlan, chunks: ChunkSet, col: Collisi
           parks.push(I);
           break;
         }
-        // Lincoln Road mall: shops facing the pedestrian street on the south side
+        // Lincoln Road mall: two rows of shops with storefronts on both sides,
+        // one row facing Lincoln Rd, the other 17th St, and a pedestrian plaza
+        // between their back frontages.
+        const dS = 24,
+          dN = 26;
         for (const [s, w] of splitRun(rng, bw, 10, 18, [0, 0.4])) {
-          const lot = new Lot(I.x0 + s + w / 2, y, I.z1, 0, 1, w, 24);
-          shopBuilding(ctx, lot);
+          const lot = new Lot(I.x0 + s + w / 2, y, I.z1, 0, 1, w, dS);
+          shopBuilding(ctx, lot, true);
         }
-        // and the north side facing 17th St
-        for (const [s, w] of splitRun(rng, bw, 26, 40, [2, 4])) {
-          const lot = new Lot(I.x0 + s + w / 2, y, I.z0, 0, -1, w, 30);
-          if (rng.chance(0.5)) apartment(ctx, lot);
-          else shopBuilding(ctx, lot);
+        for (const [s, w] of splitRun(rng, bw, 12, 20, [0, 0.6])) {
+          const lot = new Lot(I.x0 + s + w / 2, y, I.z0, 0, -1, w, dN);
+          shopBuilding(ctx, lot, true);
         }
-        // central plaza with a pavilion and palms
-        const cz = (I.z0 + 30 + I.z1 - 24) / 2;
-        const lot = new Lot((I.x0 + I.x1) / 2, y, cz + 8, 0, 1, 18, 12);
-        pavilion(ctx, lot);
-        for (let x = I.x0 + 8; x < I.x1 - 6; x += 9) {
-          ctx.anchors.palms.push({ x, z: cz + 14, kind: 1, h: rng.range(8, 12) });
-          if (Math.abs(x - (I.x0 + I.x1) / 2) > 14) ctx.anchors.palms.push({ x: x + 4, z: cz - 8, kind: 0, h: rng.range(8, 12) });
+        const pz0 = I.z0 + dN,
+          pz1 = I.z1 - dS;
+        const pcz = (pz0 + pz1) / 2;
+        const pcx = (I.x0 + I.x1) / 2 - 8;
+        // glass café pavilion at the east end
+        const pav = new Lot(I.x1 - 17, y, pcz + 6, 0, 1, 16, 12);
+        pavilion(ctx, pav);
+        // raised planters with date palms along the central axis
+        const planters: [number, number, number, number][] = [];
+        for (let x = I.x0 + 10; x < I.x1 - 30; x += 16) {
+          if (Math.abs(x - pcx) < 10) continue;
+          planters.push([x, pcz, 7, 2.6]);
+          ctx.anchors.palms.push({ x: x - 1.9, z: pcz, kind: 2, h: rng.range(5, 7) });
+          ctx.anchors.palms.push({ x: x + 1.9, z: pcz, kind: 2, h: rng.range(5, 7) });
         }
+        // shade trees in grates in front of the shops
+        for (let x = I.x0 + 7; x < I.x1 - 4; x += 15) {
+          ctx.anchors.trees.push({ x, z: pz0 + 6.5, s: rng.range(0.8, 1.0) });
+          ctx.anchors.trees.push({ x: x + 7, z: pz1 - 6.5, s: rng.range(0.8, 1.0) });
+        }
+        ctx.anchors.plazas.push({ x0: I.x0 + 0.5, z0: pz0, x1: I.x1 - 0.5, z1: pz1, fx: pcx, fz: pcz, planters });
         break;
       }
       case 'residential': {

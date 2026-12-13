@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { RNG } from '../../core/math';
 import { MeshBuilder } from '../MeshBuilder';
 import {
   ACCENTS,
@@ -18,7 +19,7 @@ import {
   slab,
   type Ctx,
   type Facade,
-  type Lot,
+  Lot,
   type P2,
 } from './Kit';
 import { STYLE } from './FacadeMaterial';
@@ -68,25 +69,236 @@ function roofWithParapet(ctx: Ctx, lot: Lot, poly: P2[], roofY: number, top: num
   // inner parapet faces (reverse winding faces inwards)
   plainLoop(t, [...inner].reverse(), roofY, top);
   const r = lot.b(ctx, 'roof');
-  r.setColor([0.75, 0.74, 0.72]);
+  r.setColor(ROOF_TONES[Math.floor(lotRng(lot, Math.floor(roofY)).next() * ROOF_TONES.length)]);
   r.cap(inner, roofY, true);
   return inner;
 }
 
+/** Per-lot RNG so roof dressing does not shift the city layout's random stream. */
+function lotRng(lot: Lot, salt: number) {
+  return new RNG((Math.floor(lot.ox * 73.13) * 92821) ^ (Math.floor(lot.oz * 41.7) * 68917) ^ (salt * 1013904223));
+}
+
+const ROOF_TONES: [number, number, number][] = [
+  [0.86, 0.86, 0.84], // white reflective coating
+  [0.8, 0.79, 0.76],
+  [0.66, 0.65, 0.63], // grey gravel
+  [0.74, 0.7, 0.62], // tan membrane
+  [0.55, 0.56, 0.58], // weathered dark
+];
+
+/**
+ * Rooftop dressing: stair bulkhead, packaged HVAC units with ducts, small
+ * condensers, skylights, solar arrays, dishes, drains and walkway pads.
+ * Everything merges into the chunk batches (no extra draw calls).
+ */
 function roofClutter(ctx: Ctx, lot: Lot, x0: number, z0: number, x1: number, z1: number, y: number, n: number) {
-  const r = ctx.rng;
-  for (let i = 0; i < n; i++) {
-    const x = r.range(x0 + 1.5, x1 - 1.5),
-      z = r.range(z0 + 1.5, z1 - 1.5);
-    const [wx, wz] = lot.toWorld(x, z);
-    ctx.anchors.acUnits.push({ x: wx, y: lot.oy + y, z: wz, rot: lot.theta + (r.chance(0.5) ? 0 : Math.PI / 2) });
+  const r = lotRng(lot, Math.floor(y * 10) + 7);
+  const W = x1 - x0,
+    D = z1 - z0;
+  if (W < 3 || D < 3) return;
+  const used: [number, number, number, number][] = [];
+  const place = (w: number, d: number, margin = 0.7): [number, number] | null => {
+    if (w > W - 0.5 || d > D - 0.5) return null;
+    for (let k = 0; k < 14; k++) {
+      const x = r.range(x0 + w / 2 + 0.3, x1 - w / 2 - 0.3),
+        z = r.range(z0 + d / 2 + 0.3, z1 - d / 2 - 0.3);
+      if (used.some(([a, b, c, e]) => x + w / 2 + margin > a && x - w / 2 - margin < c && z + d / 2 + margin > b && z - d / 2 - margin < e)) continue;
+      used.push([x - w / 2, z - d / 2, x + w / 2, z + d / 2]);
+      return [x, z];
+    }
+    return null;
+  };
+  const t = lot.b(ctx, 'trim');
+  const m = lot.b(ctx, 'metal');
+  const g = lot.b(ctx, 'darkGlass');
+  const wy = lot.oy + y;
+  let bulk: [number, number] | null = null;
+  // stair / elevator bulkhead with a door and a drip slab
+  if (W > 9 && D > 9 && r.chance(0.8)) {
+    const bw = r.range(2.8, 3.6),
+      bd = r.range(3.2, 4.4),
+      bh = r.range(2.5, 3.1);
+    bulk = place(bw + 0.4, bd + 1.4);
+    if (bulk) {
+      const [bx, bz] = bulk;
+      const c = col(r.pick(WHITES));
+      t.setColor(c);
+      t.box(bx, y, bz, bw, bh, bd);
+      t.setColor(c.clone().multiplyScalar(0.93));
+      t.box(bx, y + bh, bz, bw + 0.3, 0.16, bd + 0.3);
+      m.setColor([0.32, 0.34, 0.36]);
+      m.box(bx, y + 0.02, bz - bd / 2 - 0.03, 0.95, 2.1, 0.06);
+      m.setColor([0.75, 0.76, 0.77]);
+      m.box(bx + 0.33, y + 1.0, bz - bd / 2 - 0.08, 0.12, 0.04, 0.06);
+      lot.collide(ctx, bx - bw / 2, bz - bd / 2, bx + bw / 2, bz + bd / 2, y + bh + 0.2, 'roof');
+    }
   }
-  if (x1 - x0 > 10 && z1 - z0 > 10 && r.chance(0.7)) {
-    const t = lot.b(ctx, 'trim');
-    t.setColor(col(r.pick(WHITES)));
-    const bx = r.range(x0 + 3, x1 - 3),
-      bz = r.range(z0 + 3, z1 - 3);
-    t.box(bx, y, bz, 3, 2.6, 3.4);
+  // packaged rooftop HVAC units (with fans, base rails and a duct)
+  const nBig = Math.min(n, Math.floor((W * D) / 60) + 1);
+  for (let i = 0; i < nBig; i++) {
+    const rot = r.chance(0.5);
+    const uw = r.range(2.0, 3.2),
+      ud = r.range(1.3, 1.7),
+      uh = r.range(1.0, 1.4);
+    const sw = rot ? ud : uw,
+      sd = rot ? uw : ud;
+    const p = place(sw + 0.4, sd + 0.4);
+    if (!p) continue;
+    const [ux, uz] = p;
+    m.setColor([0.42, 0.43, 0.44]);
+    for (const o of [-0.35, 0.35]) m.box(ux + (rot ? o * sw : 0), y, uz + (rot ? 0 : o * sd), rot ? 0.12 : sw + 0.2, 0.14, rot ? sd + 0.2 : 0.12);
+    const shade = r.range(0.62, 0.8);
+    m.setColor([shade, shade * 1.01, shade * 1.02]);
+    m.box(ux, y + 0.14, uz, sw, uh, sd);
+    // louvred side panel
+    m.setColor([shade * 0.7, shade * 0.71, shade * 0.72]);
+    if (rot) m.box(ux + sw / 2 + 0.005, y + 0.3, uz, 0.02, uh * 0.6, sd * 0.7);
+    else m.box(ux, y + 0.3, uz + sd / 2 + 0.005, sw * 0.7, uh * 0.6, 0.02);
+    // fan shrouds on top
+    const nf = uw > 2.6 ? 2 : 1;
+    for (let f = 0; f < nf; f++) {
+      const o = nf === 1 ? 0 : f === 0 ? -uw * 0.25 : uw * 0.25;
+      const fx = ux + (rot ? 0 : o),
+        fz = uz + (rot ? o : 0);
+      m.setColor([0.2, 0.21, 0.22]);
+      m.cylinder(fx, y + 0.14 + uh, fz, 0.48, 0.5, 0.12, 14, true);
+      m.setColor([0.08, 0.08, 0.09]);
+      m.cylinder(fx, y + 0.27 + uh, fz, 0.42, 0.42, 0.005, 14, true);
+    }
+    // supply duct running off one side and dropping into the roof
+    if (r.chance(0.6)) {
+      const len = r.range(2.0, 5.0);
+      const dir = r.chance(0.5) ? 1 : -1;
+      m.setColor([0.7, 0.71, 0.72]);
+      if (rot) {
+        const ex = ux + dir * (sw / 2 + len);
+        if (ex > x0 + 0.5 && ex < x1 - 0.5) {
+          m.box(ux + dir * (sw / 2 + len / 2), y + 0.55, uz, len, 0.5, 0.5);
+          m.box(ex, y, uz, 0.6, 1.05, 0.6);
+        }
+      } else {
+        const ez = uz + dir * (sd / 2 + len);
+        if (ez > z0 + 0.5 && ez < z1 - 0.5) {
+          m.box(ux, y + 0.55, uz + dir * (sd / 2 + len / 2), 0.5, 0.5, len);
+          m.box(ux, y, ez, 0.6, 1.05, 0.6);
+        }
+      }
+    }
+  }
+  // small split-system condensers (shared prop)
+  for (let i = 0; i < n; i++) {
+    const p = place(1.3, 1.1, 0.4);
+    if (!p) continue;
+    const [wx, wz] = lot.toWorld(p[0], p[1]);
+    ctx.anchors.acUnits.push({ x: wx, y: wy, z: wz, rot: lot.theta + (r.chance(0.5) ? 0 : Math.PI / 2) });
+  }
+  // skylights
+  if (r.chance(0.45)) {
+    const k = r.int(1, 3);
+    for (let i = 0; i < k; i++) {
+      const p = place(1.6, 2.4, 0.5);
+      if (!p) continue;
+      t.setColor([0.85, 0.85, 0.83]);
+      t.box(p[0], y, p[1], 1.4, 0.4, 2.2);
+      g.setColor([1, 1, 1]);
+      g.box(p[0], y + 0.4, p[1], 1.2, 0.1, 2.0, { sides: true, bottom: false });
+    }
+  }
+  // solar array: tilted panels in rows
+  if (W * D > 200 && r.chance(0.3)) {
+    const rows = r.int(2, 4),
+      len = Math.min(W * 0.5, r.range(5, 9));
+    const p = place(len + 0.4, rows * 1.8 + 0.4);
+    if (p) {
+      const [sx, sz] = p;
+      for (let k = 0; k < rows; k++) {
+        const zc = sz - (rows * 1.8) / 2 + k * 1.8 + 0.9;
+        const zA = zc - 0.55,
+          zB = zc + 0.55;
+        const yA = y + 0.35,
+          yB = y + 0.85;
+        m.setColor([0.55, 0.56, 0.58]);
+        m.box(sx - len / 2 + 0.2, y, zB - 0.05, 0.06, 0.85, 0.06);
+        m.box(sx + len / 2 - 0.2, y, zB - 0.05, 0.06, 0.85, 0.06);
+        m.box(sx, y + 0.3, zA + 0.03, len + 0.04, 0.06, 0.06);
+        g.setColor([0.55, 0.62, 0.8]);
+        g.quad(
+          [
+            [sx - len / 2, yA, zA],
+            [sx + len / 2, yA, zA],
+            [sx + len / 2, yB, zB],
+            [sx - len / 2, yB, zB],
+          ],
+          null,
+          [
+            [0, 0],
+            [len, 0],
+            [len, 1.2],
+            [0, 1.2],
+          ],
+        );
+        // panel frame lines
+        m.setColor([0.75, 0.76, 0.78]);
+        for (let q = 0; q <= Math.floor(len / 1.0); q++) {
+          const qx = sx - len / 2 + Math.min(len, q * 1.0);
+          m.quad(
+            [
+              [qx - 0.02, yA + 0.012, zA],
+              [qx + 0.02, yA + 0.012, zA],
+              [qx + 0.02, yB + 0.012, zB],
+              [qx - 0.02, yB + 0.012, zB],
+            ],
+            null,
+            [
+              [0, 0],
+              [0.04, 0],
+              [0.04, 1],
+              [0, 1],
+            ],
+          );
+        }
+      }
+    }
+  }
+  // satellite dish / antenna mast
+  if (r.chance(0.5)) {
+    const p = place(1.1, 1.1, 0.3);
+    if (p) {
+      const [ax, az] = p;
+      m.setColor([0.5, 0.5, 0.52]);
+      m.box(ax, y, az, 0.7, 0.08, 0.7);
+      m.cylinder(ax, y + 0.08, az, 0.04, 0.04, 1.1, 6, false);
+      m.setColor([0.88, 0.88, 0.87]);
+      m.sphere(ax, y + 1.25, az - 0.1, 0.42, 10, 6, 0.3);
+    }
+  }
+  if (r.chance(0.25)) {
+    const p = place(0.6, 0.6, 0.3);
+    if (p) {
+      m.setColor([0.3, 0.31, 0.32]);
+      m.cylinder(p[0], y, p[1], 0.05, 0.03, r.range(3, 6), 5, true);
+    }
+  }
+  // roof drains and a walkway of pads to the bulkhead
+  t.setColor([0.12, 0.12, 0.13]);
+  for (let i = 0; i < 2; i++) {
+    const dx = r.range(x0 + 1, x1 - 1),
+      dz = r.range(z0 + 1, z1 - 1);
+    t.cylinder(dx, y + 0.005, dz, 0.2, 0.2, 0.02, 8, true);
+  }
+  if (bulk && used.length > 1) {
+    const [tx, tz] = used[1];
+    const [bx, bz] = bulk;
+    const ex = (tx + used[1][2]) / 2,
+      ez = (tz + used[1][3]) / 2;
+    const L = Math.hypot(ex - bx, ez - bz);
+    const steps = Math.floor(L / 1.1);
+    t.setColor([0.6, 0.58, 0.55]);
+    for (let k = 1; k < steps; k++) {
+      const f = k / steps;
+      t.box(bx + (ex - bx) * f, y, bz + (ez - bz) * f, 0.8, 0.03, 0.8);
+    }
   }
 }
 
@@ -576,7 +788,8 @@ export function glassTower(ctx: Ctx, lot: Lot, opts: { minFloors?: number; maxFl
 // ---------------------------------------------------------------------------
 // Low-rise commercial: shops with storefronts, signage and awnings
 // ---------------------------------------------------------------------------
-export function shopBuilding(ctx: Ctx, lot: Lot) {
+/** `dual`: storefronts, sign and awning on the back too (shops facing a plaza). */
+export function shopBuilding(ctx: Ctx, lot: Lot, dual = false) {
   const r = ctx.rng;
   const W = lot.W,
     D = lot.D;
@@ -590,7 +803,7 @@ export function shopBuilding(ctx: Ctx, lot: Lot) {
   const f = baseFacade(ctx, { floorH: fH, bayW: 3, winW: 1.5, winH: 1.7, groundH: gH, topH: H, frame: r.int(0, 3), lit: 0.5 });
   const side = { ...f, groundH: 0, bayW: 6, winW: 1.0 };
   const fb = lot.b(ctx, 'facade');
-  facadeLoop(fb, poly, 0, H + par, 0, (_s, _x, nz) => (nz < -0.5 ? { f, c: wallC } : { f: side, c: wallC }));
+  facadeLoop(fb, poly, 0, H + par, 0, (_s, _x, nz) => (nz < -0.5 || (dual && nz > 0.5) ? { f, c: wallC } : { f: side, c: wallC }));
   fb.setMatrix(null);
   roofWithParapet(ctx, lot, poly, H + 0.05, H + par, wallC);
   roofClutter(ctx, lot, -W / 2 + 1, 1, W / 2 - 1, D - 1, H + 0.05, r.int(1, 3));
@@ -602,51 +815,62 @@ export function shopBuilding(ctx: Ctx, lot: Lot) {
     t.box(0, H + par, 0.4, W * 0.4, 0.9, 0.8);
     t.box(0, H + par + 0.9, 0.4, W * 0.2, 0.6, 0.8);
   }
-  // sign + awning
-  const sg = lot.b(ctx, 'signs');
+  // sign + awning (+ the same on the back for plaza-facing shops)
   const shop = ctx.signs.shops[r.int(0, ctx.signs.shops.length - 1)];
-  signQuad(sg, shop, 0, gH - 0.42, -0.08, 0.62, W * 0.75);
-  if (r.chance(0.7)) {
-    const fab = lot.b(ctx, 'fabric');
-    fab.setColor(col(r.pick([0x1b4965, 0x8a1c2b, 0x2b9348, 0x222831, 0xe76f51, 0xf4a261, 0x264653])));
-    const a0 = gH - 0.95,
-      a1 = gH - 1.6;
-    const ax = W / 2 - 0.3;
-    fab.quad(
-      [
-        [-ax, a0, -0.05],
-        [ax, a0, -0.05],
-        [ax, a1, -1.8],
-        [-ax, a1, -1.8],
-      ],
-      null,
-      [
-        [0, 0],
-        [W, 0],
-        [W, 2],
-        [0, 2],
-      ],
-    );
-    fab.quad(
-      [
-        [-ax, a1, -1.8],
-        [ax, a1, -1.8],
-        [ax, a1 - 0.3, -1.8],
-        [-ax, a1 - 0.3, -1.8],
-      ],
-      null,
-      [
-        [0, 0],
-        [W, 0],
-        [W, 0.3],
-        [0, 0.3],
-      ],
-    );
+  const awnC = col(r.pick([0x1b4965, 0x8a1c2b, 0x2b9348, 0x3d566e, 0xe76f51, 0xf4a261, 0x264653]));
+  const hasAwn = r.chance(0.7);
+  const frontage = (L: Lot) => {
+    const sg = L.b(ctx, 'signs');
+    signQuad(sg, shop, 0, gH - 0.42, -0.08, 0.62, W * 0.75);
+    sg.setMatrix(null);
+    if (hasAwn) {
+      const fab = L.b(ctx, 'fabric');
+      fab.setColor(awnC);
+      const a0 = gH - 0.95,
+        a1 = gH - 1.6;
+      const ax = W / 2 - 0.3;
+      fab.quad(
+        [
+          [-ax, a0, -0.05],
+          [ax, a0, -0.05],
+          [ax, a1, -1.8],
+          [-ax, a1, -1.8],
+        ],
+        null,
+        [
+          [0, 0],
+          [W, 0],
+          [W, 2],
+          [0, 2],
+        ],
+      );
+      fab.quad(
+        [
+          [-ax, a1, -1.8],
+          [ax, a1, -1.8],
+          [ax, a1 - 0.3, -1.8],
+          [-ax, a1 - 0.3, -1.8],
+        ],
+        null,
+        [
+          [0, 0],
+          [W, 0],
+          [W, 0.3],
+          [0, 0.3],
+        ],
+      );
+      fab.setMatrix(null);
+    }
+    const [lx, lz] = L.toWorld(0, -1);
+    ctx.anchors.lights.push({ x: lx, y: L.oy + gH - 0.8, z: lz, color: col(0xffe2b8), r: 6 });
+    const [ex, ez] = L.toWorld(0, 0);
+    ctx.anchors.entrances.push({ x: ex, z: ez });
+  };
+  frontage(lot);
+  if (dual) {
+    const [bx, bz] = lot.toWorld(0, D);
+    frontage(new Lot(bx, lot.oy, bz, -lot.fx, -lot.fz, W, D));
   }
-  const [lx, lz] = lot.toWorld(0, -1);
-  ctx.anchors.lights.push({ x: lx, y: lot.oy + gH - 0.8, z: lz, color: col(0xffe2b8), r: 6 });
-  const [ex, ez] = lot.toWorld(0, 0);
-  ctx.anchors.entrances.push({ x: ex, z: ez });
 }
 
 // ---------------------------------------------------------------------------
@@ -959,7 +1183,8 @@ export function pavilion(ctx: Ctx, lot: Lot) {
   // glass restaurant pavilion with a floating roof (marina / park)
   const W = lot.W,
     D = lot.D;
-  const gf = baseFacade(ctx, { style: STYLE.CURTAIN, floorH: 4.2, bayW: 2.4, winW: 2.4, winH: 4.2, groundH: 0, topH: 4.1, frame: 2, glass: 0, lit: 0.95, blinds: 0.0 });
+  // groundH covers the whole height so the glass shows a furnished shop interior
+  const gf = baseFacade(ctx, { style: STYLE.CURTAIN, floorH: 4.2, bayW: 2.4, winW: 2.4, winH: 4.2, groundH: 4.2, topH: 4.2, frame: 2, glass: 0, lit: 0.95, blinds: 0.0 });
   const p = rectPoly(-W / 2, 2, W / 2, D - 2, [3, 3, 3, 3], 6);
   const fb = lot.b(ctx, 'facade');
   facadeLoop(fb, p, 0, 4.2, 0, () => ({ f: gf, c: col(0xffffff) }));

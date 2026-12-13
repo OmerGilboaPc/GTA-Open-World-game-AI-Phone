@@ -171,15 +171,51 @@ vec3 sbHsv2Rgb(vec3 c) {
 `;
 
 /** Per-instance clothing recolour: target hue/sat for saturated cloth, tint for dark cloth. */
-function makeVariantMaterial(src: THREE.Material, kind: CharKind, seed: number): THREE.Material {
+/** Height axis of a bind-pose mesh, so shaders can tell head from body. */
+interface HeightFrame {
+  axis: THREE.Vector3;
+  min: number;
+  range: number;
+}
+function heightFrame(root: THREE.Object3D): HeightFrame {
+  let geo: THREE.BufferGeometry | null = null;
+  root.traverse((o) => {
+    if (!geo && (o as THREE.Mesh).isMesh) geo = (o as THREE.Mesh).geometry;
+  });
+  const box = new THREE.Box3();
+  if (geo) {
+    (geo as THREE.BufferGeometry).computeBoundingBox();
+    box.copy((geo as THREE.BufferGeometry).boundingBox!);
+  }
+  const size = box.getSize(new THREE.Vector3());
+  const ax = size.x >= size.y && size.x >= size.z ? 0 : size.y >= size.z ? 1 : 2;
+  const axis = new THREE.Vector3(ax === 0 ? 1 : 0, ax === 1 ? 1 : 0, ax === 2 ? 1 : 0);
+  // the model may stand along -axis: decide by where the narrow end (head) is
+  return { axis, min: box.min.getComponent(ax), range: Math.max(size.getComponent(ax), 1e-3) };
+}
+
+function makeVariantMaterial(src: THREE.Material, kind: CharKind, seed: number, hf: HeightFrame | null = null): THREE.Material {
   const m = (src as THREE.MeshStandardMaterial).clone();
   const rnd = (k: number) => {
     const x = Math.sin(seed * 12.9898 + k * 78.233) * 43758.5453;
     return x - Math.floor(x);
   };
-  const hue = rnd(1);
-  const sat = 0.25 + rnd(2) * 0.6;
-  const val = 0.55 + rnd(3) * 0.6;
+  // believable clothing colours (hue, saturation, value multiplier)
+  const CLOTH: [number, number, number][] = [
+    [0.6, 0.45, 0.75], // denim
+    [0.62, 0.55, 0.45], // navy
+    [0.11, 0.35, 1.0], // khaki
+    [0.0, 0.0, 0.25], // black
+    [0.1, 0.08, 1.35], // cream
+    [0.2, 0.4, 0.6], // olive
+    [0.97, 0.6, 0.55], // burgundy
+    [0.0, 0.0, 0.8], // grey
+    [0.02, 0.55, 1.05], // coral
+    [0.95, 0.28, 1.25], // pastel pink
+    [0.5, 0.5, 0.7], // teal
+    [0.12, 0.6, 0.95], // mustard
+  ];
+  const [hue, sat, val] = CLOTH[Math.floor(rnd(1) * CLOTH.length) % CLOTH.length];
   const dark = new THREE.Color().setHSL(rnd(4), 0.2 + rnd(5) * 0.5, 0.12 + rnd(6) * 0.5);
   const skin = 0.75 + rnd(7) * 0.4;
   if (kind === 'officer') {
@@ -202,11 +238,16 @@ function makeVariantMaterial(src: THREE.Material, kind: CharKind, seed: number):
   patchMaterial(m, {
     key: 'civ',
     custom: (s) => {
+      s.uniforms.uVAxis = { value: hf ? hf.axis : new THREE.Vector3(0, 1, 0) };
+      s.uniforms.uVRange = { value: new THREE.Vector2(hf ? hf.min : 0, hf ? hf.range : 1) };
+      s.vertexShader = s.vertexShader
+        .replace('#include <common>', '#include <common>\nuniform vec3 uVAxis;\nuniform vec2 uVRange;\nvarying float vVH;')
+        .replace('#include <begin_vertex>', '#include <begin_vertex>\nvVH = (dot(position, uVAxis) - uVRange.x) / uVRange.y;');
       s.uniforms.uVHue = { value: new THREE.Vector3(hue, sat, val) };
       s.uniforms.uVDark = { value: dark };
       s.uniforms.uVSkin = { value: skin };
       s.fragmentShader = s.fragmentShader
-        .replace('#include <common>', `#include <common>\nuniform vec3 uVHue;\nuniform vec3 uVDark;\nuniform float uVSkin;\n${RECOLOR}`)
+        .replace('#include <common>', `#include <common>\nuniform vec3 uVHue;\nuniform vec3 uVDark;\nuniform float uVSkin;\nvarying float vVH;\n${RECOLOR}`)
         .replace(
           '#include <map_fragment>',
           `#include <map_fragment>
@@ -218,6 +259,9 @@ function makeVariantMaterial(src: THREE.Material, kind: CharKind, seed: number):
              diffuseColor.rgb = mix(diffuseColor.rgb, nc, cloth);
              // very dark low-saturation areas (top) -> tinted
              float darkc = smoothstep(0.22, 0.08, hsv.z) * smoothstep(0.45, 0.2, hsv.y);
+             // ...but never the hair: the top of the bind pose (either end, the
+             // model's up direction is not known) is left alone
+             darkc *= smoothstep(0.85, 0.8, vVH) * smoothstep(0.15, 0.2, vVH);
              diffuseColor.rgb = mix(diffuseColor.rgb, uVDark * (0.5 + hsv.z * 3.0), darkc * 0.85);
              // skin tone variation (warm mid tones)
              float skinM = smoothstep(0.2, 0.35, hsv.y) * step(0.0, hsv.x) * step(hsv.x, 0.09) * smoothstep(0.3, 0.6, hsv.z) * (1.0 - cloth);
@@ -247,6 +291,7 @@ export class Character {
     this.hi = SkeletonUtils.clone(t.hi);
     this.lo = SkeletonUtils.clone(t.lo);
     const matCache = new Map<THREE.Material, THREE.Material>();
+    const hf = heightFrame(t.hi);
     const setup = (o: THREE.Object3D) =>
       o.traverse((c) => {
         const m = c as THREE.SkinnedMesh;
@@ -257,7 +302,7 @@ export class Character {
         const src = m.material as THREE.Material;
         let v = matCache.get(src);
         if (!v) {
-          v = makeVariantMaterial(src, kind, seed);
+          v = makeVariantMaterial(src, kind, seed, hf);
           matCache.set(src, v);
         }
         m.material = v;
