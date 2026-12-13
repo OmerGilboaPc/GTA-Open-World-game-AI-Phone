@@ -4,6 +4,7 @@ import { CURB_H, LAND, type Block, type CityPlan } from '../CityPlan';
 import type { ChunkSet } from '../Chunks';
 import type { CollisionWorld } from '../Collision';
 import type { MaterialLib } from '../../render/Materials';
+import type { TextureFactory } from '../../render/TextureFactory';
 import { patchMaterial } from '../../render/Globals';
 import { createFacadeMaterial, FACADE_ATTRS } from './FacadeMaterial';
 import { SignAtlas } from './Signs';
@@ -23,16 +24,16 @@ export interface BuildingSet {
   parks: { x0: number; z0: number; x1: number; z1: number }[];
 }
 
-export function defineBuildingMaterials(chunks: ChunkSet, mats: MaterialLib, simpleFacade: boolean) {
+export function defineBuildingMaterials(chunks: ChunkSet, mats: MaterialLib, tf: TextureFactory, simpleFacade: boolean, propShadows: boolean) {
   const facade = createFacadeMaterial(mats.textures.stucco, simpleFacade);
   chunks.define('facade', { material: facade.material, castShadow: true, receiveShadow: true, extra: FACADE_ATTRS });
   chunks.define('trim', { material: mats.trim, castShadow: true, receiveShadow: true });
   chunks.define('roof', { material: mats.roof, castShadow: false, receiveShadow: true, maxDist: 900 });
   chunks.define('terracotta', { material: mats.terracotta, castShadow: true, receiveShadow: true });
-  chunks.define('metal', { material: mats.metal, castShadow: true, receiveShadow: true, maxDist: 420 });
-  chunks.define('paint', { material: mats.paint, castShadow: true, receiveShadow: true, maxDist: 420 });
-  chunks.define('wood', { material: mats.wood, castShadow: true, receiveShadow: true, maxDist: 500 });
-  chunks.define('fabric', { material: mats.fabric, castShadow: true, receiveShadow: true, maxDist: 500 });
+  chunks.define('metal', { material: mats.metal, castShadow: propShadows, receiveShadow: true, maxDist: 420 });
+  chunks.define('paint', { material: mats.paint, castShadow: propShadows, receiveShadow: true, maxDist: 420 });
+  chunks.define('wood', { material: mats.wood, castShadow: propShadows, receiveShadow: true, maxDist: 500 });
+  chunks.define('fabric', { material: mats.fabric, castShadow: propShadows, receiveShadow: true, maxDist: 500 });
   chunks.define('neon', { material: mats.neon, castShadow: false, receiveShadow: false });
   const glassRail = patchMaterial(
     new THREE.MeshStandardMaterial({
@@ -46,6 +47,24 @@ export function defineBuildingMaterials(chunks: ChunkSet, mats: MaterialLib, sim
     }),
     { key: 'glassRail' },
   );
+  // metal balustrades as one alpha-tested quad per run instead of hundreds of bars
+  const railTex = tf.bake(
+    'railing',
+    /* glsl */ `vec4 bake(vec2 uv) {
+      float bar = step(fract(uv.x * 8.0), 0.16);
+      float rails = step(0.93, uv.y) + step(uv.y, 0.05) + step(abs(uv.y - 0.12), 0.02);
+      float a = clamp(bar + rails, 0.0, 1.0);
+      return vec4(vec3(1.0), a);
+    }`,
+    128,
+    { srgb: true },
+  );
+  railTex.repeat.set(1, 1 / 0.82);
+  const rail = patchMaterial(
+    new THREE.MeshStandardMaterial({ map: railTex, vertexColors: true, alphaTest: 0.5, side: THREE.DoubleSide, metalness: 0.6, roughness: 0.45 }),
+    { key: 'rail', wet: 'surface' },
+  );
+  chunks.define('rail', { material: rail, castShadow: true, receiveShadow: true, maxDist: 450 });
   chunks.define('glassRail', { material: glassRail, castShadow: false, receiveShadow: false, maxDist: 650, renderOrder: 5 });
   return facade.uniforms;
 }

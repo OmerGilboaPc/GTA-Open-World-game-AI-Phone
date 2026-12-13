@@ -334,16 +334,46 @@ export function mimoHotel(ctx: Ctx, lot: Lot, nameIdx: number) {
   const wallC = col(r.chance(0.55) ? r.pick(WHITES) : r.pick(PASTELS));
   const accent = col(r.pick(ACCENTS));
   const rc = r.chance(0.35) ? 6 : 0;
-  const poly = rectPoly(-W / 2, z0, W / 2, D, [rc, rc, 0, 0], 8);
+  // slab block (MiMo resorts are thin slabs with a pool deck behind)
+  const z1 = Math.min(D - 6, z0 + r.range(15, 20));
+  const poly = rectPoly(-W / 2, z0, W / 2, z1, [rc, rc, 0, 0], 8);
   const front = baseFacade(ctx, { style: STYLE.RIBBON, floorH: fH, bayW: 3.4, winW: 2.6, winH: 2.25, groundH: gH, topH: H, frame: 2, glass: r.pick([0, 1, 2]), lit: 0.58, blinds: 0.6 });
+  const back = { ...front, style: STYLE.PUNCHED, bayW: 3.4, winW: 2.2, winH: 2.0, groundH: 4.2 };
   const side = baseFacade(ctx, { floorH: fH, bayW: 2.3, winW: 0.9, winH: 0.95, groundH: 0, topH: H, frame: 0, lit: 0.4 });
   side.seed = front.seed;
+  back.seed = front.seed;
   const fb = lot.b(ctx, 'facade');
-  facadeLoop(fb, poly, 0, H + 1, 0, (_s, _nx, nz) => (nz < -0.3 ? { f: front, c: wallC } : { f: side, c: wallC }));
+  facadeLoop(fb, poly, 0, H + 1, 0, (_s, _nx, nz) => (nz < -0.3 ? { f: front, c: wallC } : nz > 0.5 ? { f: back, c: wallC } : { f: side, c: wallC }));
   fb.setMatrix(null);
   roofWithParapet(ctx, lot, poly, H + 0.05, H + 1, wallC);
-  lot.collide(ctx, -W / 2, z0, W / 2, D, H + 1);
-  roofClutter(ctx, lot, -W / 2 + 3, z0 + 3, W / 2 - 3, D - 3, H + 0.05, r.int(3, 6));
+  lot.collide(ctx, -W / 2, z0, W / 2, z1, H + 1);
+  roofClutter(ctx, lot, -W / 2 + 3, z0 + 3, W / 2 - 3, z1 - 3, H + 0.05, r.int(3, 6));
+  // side walls get a tall accent panel (MiMo "cheese-grater" screen / colour band)
+  {
+    const tt = lot.b(ctx, 'trim');
+    tt.setColor(accent.clone().lerp(wallC, 0.25));
+    const sw = Math.min(6, (z1 - z0) * 0.4);
+    const sz = (z0 + z1) / 2;
+    tt.box(-W / 2 - 0.25, gH, sz, 0.5, H - gH + 0.6, sw);
+    tt.box(W / 2 + 0.25, gH, sz, 0.5, H - gH + 0.6, sw);
+  }
+  // pool deck behind the slab
+  {
+    const deckD = D - z1;
+    const pv = lot.b(ctx, 'pavers');
+    pv.box(0, 0, z1 + deckD / 2, W - 1, 0.35, deckD - 0.6);
+    const [px, pz] = lot.toWorld(r.range(-W / 6, W / 6), z1 + deckD * 0.55);
+    ctx.anchors.pools.push({ x: px, z: pz, w: Math.min(W * 0.45, 22), d: Math.min(deckD * 0.45, 9), rot: lot.theta, y: lot.oy + 0.35 });
+    for (let k = 0; k < 5; k++) {
+      const [qx, qz] = lot.toWorld(r.range(-W / 2 + 2, W / 2 - 2), r.range(z1 + 2, D - 1.5));
+      ctx.anchors.palms.push({ x: qx, z: qz, kind: r.int(0, 2), h: r.range(8, 13) });
+    }
+    for (let x = -W / 2 + 3; x < W / 2 - 2; x += 2.2) {
+      if (!r.chance(0.6)) continue;
+      const [lx, lz] = lot.toWorld(x, z1 + deckD * 0.2);
+      ctx.anchors.loungers.push({ x: lx, z: lz, rot: lot.theta + Math.PI, y: lot.oy + 0.35 });
+    }
+  }
 
   // balconies on the front
   const t = lot.b(ctx, 'trim');
@@ -381,7 +411,9 @@ export function mimoHotel(ctx: Ctx, lot: Lot, nameIdx: number) {
     } else {
       m.setColor([0.2, 0.2, 0.22]);
       m.box(0, y + 1.0, z0 - bd + 0.05, bx * 2, 0.06, 0.06);
-      for (let x = -bx; x <= bx; x += 0.14) m.box(x, y + 0.2, z0 - bd + 0.05, 0.025, 0.8, 0.025);
+      const rl = lot.b(ctx, 'rail');
+      rl.setColor([0.2, 0.2, 0.22]);
+      rl.wall(bx, z0 - bd + 0.05, -bx, z0 - bd + 0.05, y + 0.2, y + 1.0, 0, 0);
     }
     // dividers
     t.setColor(col(0xf5f3ee));
@@ -390,7 +422,7 @@ export function mimoHotel(ctx: Ctx, lot: Lot, nameIdx: number) {
 
   // MiMo floating roof slab
   t.setColor(col(0xfbfaf6));
-  slab(t, rectPoly(-W / 2 - 1.2, z0 - 2.2, W / 2 + 1.2, D + 1, [rc + 1, rc + 1, 0.5, 0.5], 8), H + 1, 0.35);
+  slab(t, rectPoly(-W / 2 - 1.2, z0 - 2.2, W / 2 + 1.2, z1 + 1.2, [rc + 1, rc + 1, 0.5, 0.5], 8), H + 1, 0.35);
 
   // porte-cochère canopy over the drop-off
   const cw = Math.min(16, W * 0.5);
@@ -653,7 +685,12 @@ export function apartment(ctx: Ctx, lot: Lot) {
         t.box(cx, y, z0 - 0.55, f.winW + 0.9, 0.14, 1.1);
         m.setColor([0.12, 0.12, 0.13]);
         m.box(cx, y + 0.95, z0 - 1.07, f.winW + 0.9, 0.05, 0.05);
-        for (let x = -f.winW / 2 - 0.42; x <= f.winW / 2 + 0.43; x += 0.12) m.box(cx + x, y + 0.14, z0 - 1.07, 0.02, 0.82, 0.02);
+        const rl = lot.b(ctx, 'rail');
+        rl.setColor([0.12, 0.12, 0.13]);
+        const hw2 = f.winW / 2 + 0.45;
+        rl.wall(cx + hw2, z0 - 1.07, cx - hw2, z0 - 1.07, y + 0.14, y + 0.96, 0, 0);
+        rl.wall(cx - hw2, z0 - 1.07, cx - hw2, z0, y + 0.14, y + 0.96, 0, 0);
+        rl.wall(cx + hw2, z0, cx + hw2, z0 - 1.07, y + 0.14, y + 0.96, 0, 0);
       }
     }
   }

@@ -36,10 +36,11 @@ export interface Anchors {
   lights: { x: number; y: number; z: number; color: THREE.Color; r: number }[];
   hedges: { x: number; z: number; w: number; d: number; h: number; rot: number }[];
   trees: { x: number; z: number; s: number }[];
+  loungers: { x: number; z: number; rot: number; y: number }[];
 }
 
 export function newAnchors(): Anchors {
-  return { palms: [], cafes: [], pools: [], docks: [], entrances: [], acUnits: [], lights: [], hedges: [], trees: [] };
+  return { palms: [], cafes: [], pools: [], docks: [], entrances: [], acUnits: [], lights: [], hedges: [], trees: [], loungers: [] };
 }
 
 export interface Ctx {
