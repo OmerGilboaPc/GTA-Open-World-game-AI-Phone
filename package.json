@@ -1,0 +1,30 @@
+{
+  "name": "solana-bay",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Solana Bay - a mobile-first open-world sandbox set in a Miami-inspired coastal city, built with Three.js",
+  "scripts": {
+    "dev": "vite --host",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview --host",
+    "typecheck": "tsc --noEmit",
+    "assets": "node scripts/build-assets.mjs"
+  },
+  "license": "MIT",
+  "dependencies": {
+    "n8ao": "^2.1.1",
+    "postprocessing": "^6.39.6",
+    "three": "^0.187.0"
+  },
+  "devDependencies": {
+    "@gltf-transform/core": "^4.5.1",
+    "@gltf-transform/extensions": "^4.5.1",
+    "@gltf-transform/functions": "^4.5.1",
+    "@types/three": "^0.187.0",
+    "meshoptimizer": "^1.3.0",
+    "sharp": "^0.35.6",
+    "typescript": "^5.9.3",
+    "vite": "^8.4.2"
+  }
+}

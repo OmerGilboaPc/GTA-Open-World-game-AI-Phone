@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+    />
+    <meta name="theme-color" content="#0b0d14" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="Solana Bay" />
+    <meta name="format-detection" content="telephone=no" />
+    <meta name="description" content="Solana Bay — an open-world sandbox in a Miami-inspired coastal city, running in your mobile browser." />
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <link rel="icon" type="image/png" href="./icons/icon-192.png" />
+    <link rel="apple-touch-icon" href="./icons/icon-192.png" />
+    <title>Solana Bay</title>
+  </head>
+  <body>
+    <canvas id="game"></canvas>
+    <div id="ui"></div>
+    <div id="loading">
+      <div class="loading-bg"></div>
+      <div class="loading-content">
+        <div class="logo">
+          <span class="logo-top">SOLANA</span>
+          <span class="logo-bottom">BAY</span>
+        </div>
+        <div class="loading-bar"><div class="loading-fill" id="loading-fill"></div></div>
+        <div class="loading-text" id="loading-text">Loading…</div>
+        <button id="start-btn" class="start-btn" hidden>TAP TO PLAY</button>
+        <div class="loading-hint" id="loading-hint">Best in landscape. On iPhone, use Share → Add to Home Screen for full screen.</div>
+      </div>
+    </div>
+    <div id="rotate-overlay">
+      <div class="rotate-icon"></div>
+      <div>Rotate your phone to landscape</div>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
