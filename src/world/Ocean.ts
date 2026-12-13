@@ -191,6 +191,8 @@ export class Ocean {
              breeze = 0.55 + 0.9 * smoothstep(0.25, 0.75, breeze);
              float detailFade = 1.0 - smoothstep(60.0, 900.0, sbDist);
              vec2 sbSlope = (n1.xz * 0.8 + n2.xz * 0.6 + n3.xz * 0.35 * detailFade) * mix(0.35, 1.0, detailFade) * breeze;
+             // the bay and the marina channel are sheltered: gentler chop
+             sbSlope *= mix(0.5, 1.0, smoothstep(40.0, 200.0, sbW.x));
              sbSlope *= 1.0 + uRain * 0.6;
              // absorption colour by depth (Miami turquoise shallows -> navy deep)
              // water scatters little light: bright turquoise only where white

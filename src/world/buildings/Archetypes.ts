@@ -1190,7 +1190,7 @@ export function pavilion(ctx: Ctx, lot: Lot) {
   facadeLoop(fb, p, 0, 4.2, 0, () => ({ f: gf, c: col(0xffffff) }));
   fb.setMatrix(null);
   const t = lot.b(ctx, 'trim');
-  t.setColor(col(0xfafaf7));
+  t.setColor(col(0xe6e2da));
   slab(t, insetPoly(p, -2.5), 4.2, 0.45);
   lot.collide(ctx, -W / 2, 2, W / 2, D - 2, 5);
   const n = lot.b(ctx, 'neon');

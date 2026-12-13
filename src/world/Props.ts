@@ -930,29 +930,115 @@ export class PropBuilder {
     for (let i = stations; i >= 0; i--) deckPts.push([-sec[i][0][0] + 0.05, -L / 2 + (i / stations) * L]);
     deck.cap(deckPts, fb + 0.02, true);
     deck.setMatrix(null);
-    // superstructure
+    // superstructure: two raked, tapered decks with wraparound glass
     const sup = this.b('paint', x, z);
     frame(sup, x, y, z, rot);
-    sup.setColor(white);
-    const cw = B * 0.7,
-      cl = L * 0.45;
-    sup.box(0, fb, -L * 0.05, cw, 1.9, cl);
-    sup.box(0, fb + 1.9, -L * 0.12, cw * 0.85, 1.5, cl * 0.6);
-    sup.box(0, fb + 3.4, -L * 0.18, cw * 0.95, 0.12, cl * 0.5);
-    sup.setMatrix(null);
     const g = this.b('darkGlass', x, z);
     frame(g, x, y, z, rot);
     g.setColor([1, 1, 1]);
-    g.box(0, fb + 0.7, -L * 0.05, cw + 0.04, 0.9, cl * 0.9, { top: false });
-    g.box(0, fb + 2.35, -L * 0.12, cw * 0.85 + 0.04, 0.8, cl * 0.6 * 0.85, { top: false });
-    g.setMatrix(null);
-    if (L > 20) {
-      const m = this.b('metal', x, z);
-      frame(m, x, y, z, rot);
-      m.setColor(c3(0xd0d3d6));
-      m.cylinder(0, fb + 3.5, -L * 0.18, 0.06, 0.04, 2.6, 6, false);
-      m.setMatrix(null);
+    const plan = (hw: number, z0: number, len: number, rake: number): [number, number][] => {
+      // stern corners -> sides -> tapered, rounded front (plan view, local +Z = bow)
+      const pts: [number, number][] = [];
+      const zf = z0 + len - rake;
+      pts.push([hw, z0], [hw, z0 + len * 0.55]);
+      for (let i = 1; i <= 5; i++) {
+        const t = i / 6;
+        const a = t * Math.PI * 0.5;
+        pts.push([hw * Math.cos(a) * (1 - 0.25 * t), z0 + len * 0.55 + (zf - z0 - len * 0.55) * Math.sin(a)]);
+      }
+      pts.push([0, zf + 0.001]);
+      for (let i = pts.length - 2; i >= 0; i--) pts.push([-pts[i][0], pts[i][1]]);
+      return pts;
+    };
+    const level = (hw: number, z0: number, len: number, y0: number, h: number, rake: number, glass: [number, number]) => {
+      const bot = plan(hw, z0, len, 0);
+      const top = plan(hw * 0.94, z0 + 0.1, len - 0.1, y0 > 0 ? rake : rake);
+      const n = bot.length;
+      // walls: loft bottom outline to the raked top outline
+      sup.setColor(white);
+      for (let i = 0; i < n - 1; i++) {
+        const [ax, az] = bot[i],
+          [bx, bz] = bot[i + 1],
+          [cx, cz] = top[i + 1],
+          [dx, dz] = top[i];
+        sup.quad(
+          [
+            [bx, y0, bz],
+            [ax, y0, az],
+            [dx, y0 + h, dz],
+            [cx, y0 + h, cz],
+          ],
+          null,
+          [
+            [0, 0],
+            [1, 0],
+            [1, 1],
+            [0, 1],
+          ],
+        );
+        // glass band set just proud of the wall
+        const [g0, g1] = glass;
+        const lerp = (p: [number, number], q: [number, number], t: number): [number, number] => [p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t];
+        const A0 = lerp(bot[i], top[i], g0),
+          B0 = lerp(bot[i + 1], top[i + 1], g0),
+          A1 = lerp(bot[i], top[i], g1),
+          B1 = lerp(bot[i + 1], top[i + 1], g1);
+        const push = (p: [number, number]): [number, number] => {
+          const l = Math.hypot(p[0], p[1] - (z0 + len * 0.4)) || 1;
+          return [p[0] + (p[0] / l) * 0.03, p[1] + ((p[1] - (z0 + len * 0.4)) / l) * 0.03];
+        };
+        const [pa0, pb0, pa1, pb1] = [push(A0), push(B0), push(A1), push(B1)];
+        g.quad(
+          [
+            [pb0[0], y0 + h * g0, pb0[1]],
+            [pa0[0], y0 + h * g0, pa0[1]],
+            [pa1[0], y0 + h * g1, pa1[1]],
+            [pb1[0], y0 + h * g1, pb1[1]],
+          ],
+          null,
+          [
+            [0, 0],
+            [1, 0],
+            [1, 1],
+            [0, 1],
+          ],
+        );
+      }
+      sup.setColor(white);
+      sup.cap(top, y0 + h, true);
+    };
+    const cw = B * 0.36,
+      cl = L * 0.5;
+    const z1s = -L * 0.32;
+    level(cw, z1s, cl, fb, 1.9, 1.4, [0.35, 0.85]);
+    level(cw * 0.86, z1s + 0.3, cl * 0.62, fb + 1.9, 1.5, 1.0, [0.3, 0.85]);
+    // hardtop on slim posts over the flybridge, swim platform, bow rail
+    const htZ0 = z1s - 0.2,
+      htL = cl * 0.62 + 0.8;
+    sup.setColor(white);
+    sup.box(0, fb + 3.4 + 1.05, htZ0 + htL / 2, cw * 2.0, 0.12, htL);
+    sup.setMatrix(null);
+    const m = this.b('metal', x, z);
+    frame(m, x, y, z, rot);
+    m.setColor(c3(0xd0d3d6));
+    for (const sx of [-cw * 0.9, cw * 0.9]) m.cylinder(sx, fb + 3.4, htZ0 + 0.3, 0.05, 0.05, 1.05, 5, false);
+    if (L > 18) m.cylinder(0, fb + 4.57, htZ0 + htL * 0.4, 0.05, 0.035, 1.6, 5, false);
+    // bow rail: posts + top tube along the foredeck edge
+    const railPts: THREE.Vector3[] = [];
+    for (let i = Math.floor(stations * 0.55); i <= stations; i++) {
+      const t = i / stations;
+      railPts.push(V3(sec[i][0][0] - 0.12, sec[i][0][1] + 0.75, -L / 2 + t * L - (i === stations ? 0.3 : 0)));
     }
+    for (let i = railPts.length - 1; i >= 0; i--) railPts.push(V3(-railPts[i].x, railPts[i].y, railPts[i].z));
+    m.tube(railPts, railPts.map(() => 0.025), 4, 1);
+    for (const p of railPts) if (Math.round(p.z * 2) % 2 === 0) m.cylinder(p.x, p.y - 0.75, p.z, 0.02, 0.02, 0.75, 4, false);
+    m.setMatrix(null);
+    g.setMatrix(null);
+    const deck2 = this.b('wood', x, z);
+    frame(deck2, x, y, z, rot);
+    deck2.setColor(c3(0xc9a77c));
+    deck2.box(0, 0.25, -L / 2 - 0.7, sec[0][1][0] * 1.7, 0.12, 1.4);
+    deck2.setMatrix(null);
     this.col.addBox(x, z, B / 2, L / 2, -rot, y - 2, y + fb + 4, 'boat');
     void r;
   }
