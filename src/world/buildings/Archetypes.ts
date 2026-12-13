@@ -109,8 +109,8 @@ function roofClutter(ctx: Ctx, lot: Lot, x0: number, z0: number, x1: number, z1:
     }
     return null;
   };
-  const t = lot.b(ctx, 'trim');
-  const m = lot.b(ctx, 'metal');
+  const t = lot.b(ctx, 'roofTrim');
+  const m = lot.b(ctx, 'roofKit');
   const g = lot.b(ctx, 'darkGlass');
   const wy = lot.oy + y;
   let bulk: [number, number] | null = null;
@@ -162,9 +162,9 @@ function roofClutter(ctx: Ctx, lot: Lot, x0: number, z0: number, x1: number, z1:
       const fx = ux + (rot ? 0 : o),
         fz = uz + (rot ? o : 0);
       m.setColor([0.2, 0.21, 0.22]);
-      m.cylinder(fx, y + 0.14 + uh, fz, 0.48, 0.5, 0.12, 14, true);
+      m.cylinder(fx, y + 0.14 + uh, fz, 0.48, 0.5, 0.12, 9, true);
       m.setColor([0.08, 0.08, 0.09]);
-      m.cylinder(fx, y + 0.27 + uh, fz, 0.42, 0.42, 0.005, 14, true);
+      m.cylinder(fx, y + 0.27 + uh, fz, 0.42, 0.42, 0.005, 9, true);
     }
     // supply duct running off one side and dropping into the roof
     if (r.chance(0.6)) {

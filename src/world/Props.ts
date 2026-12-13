@@ -792,7 +792,7 @@ export class PropBuilder {
   }
 
   private acUnit(x: number, y: number, z: number, rot: number) {
-    const m = this.b('metal', x, z);
+    const m = this.b('roofKit', x, z);
     frame(m, x, y, z, rot);
     m.setColor(c3(0xb9bcbf));
     m.box(0, 0, 0, 1.1, 0.85, 0.9);

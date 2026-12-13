@@ -33,6 +33,9 @@ export function defineBuildingMaterials(chunks: ChunkSet, mats: MaterialLib, tf:
   chunks.define('roof', { material: mats.roof, castShadow: false, receiveShadow: true, maxDist: 900 });
   chunks.define('terracotta', { material: mats.terracotta, castShadow: true, receiveShadow: true });
   chunks.define('metal', { material: mats.metal, castShadow: propShadows, receiveShadow: true, maxDist: 420 });
+  // rooftop equipment: only drawn near the camera, never casts shadows
+  chunks.define('roofKit', { material: mats.metal, castShadow: false, receiveShadow: true, maxDist: 260 });
+  chunks.define('roofTrim', { material: mats.trim, castShadow: false, receiveShadow: true, maxDist: 320 });
   chunks.define('paint', { material: mats.paint, castShadow: propShadows, receiveShadow: true, maxDist: 420 });
   chunks.define('wood', { material: mats.wood, castShadow: propShadows, receiveShadow: true, maxDist: 500 });
   chunks.define('fabric', { material: mats.fabric, castShadow: propShadows, receiveShadow: true, maxDist: 500 });
